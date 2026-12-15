@@ -48,7 +48,6 @@ describe('OAuth Callback Error Handling', () => {
     const mockServer = {
       cancelWait: vi.fn(),
       close: vi.fn(),
-      server: {},
       waitForCode: vi.fn().mockResolvedValue(null),
     };
 
@@ -89,7 +88,6 @@ describe('OAuth Callback Error Handling', () => {
     const mockServer = {
       cancelWait: vi.fn(),
       close: vi.fn(),
-      server: {},
       waitForCode: vi.fn().mockResolvedValue(null),
     };
 
@@ -148,7 +146,6 @@ describe('OAuth Callback Error Handling', () => {
 
     process.env.BERGET_OAUTH_TIMEOUT_MS = '100';
 
-    // @ts-expect-error — using a plain object as the callback server interface
     const code = await resolveManualCode(mockServer, interaction);
     expect(code).toBeNull();
     expect(mockServer.cancelWait).toHaveBeenCalled();
@@ -167,7 +164,7 @@ describe('OAuth Callback Error Handling', () => {
     const mockServer = {
       cancelWait: vi.fn(),
       close: vi.fn(),
-      waitForCode: vi.fn().mockResolvedValue({ code: 'callback-code', state: 's' }),
+      waitForCode: vi.fn().mockResolvedValue({ code: 'callback-code' }),
     };
 
     const interaction = mockInteraction({
@@ -178,7 +175,6 @@ describe('OAuth Callback Error Handling', () => {
     });
 
     try {
-      // @ts-expect-error — using a plain object as the callback server interface
       const code = await resolveManualCode(mockServer, interaction);
       expect(code).toBe('callback-code');
 
@@ -213,7 +209,6 @@ describe('OAuth Callback Error Handling', () => {
 
     process.env.BERGET_OAUTH_TIMEOUT_MS = '100';
 
-    // @ts-expect-error — using a plain object as the callback server interface
     const code = await resolveManualCode(mockServer, interaction);
     expect(code).toBeNull();
     expect(mockServer.cancelWait).toHaveBeenCalled();
@@ -229,7 +224,6 @@ describe('OAuth Callback Error Handling', () => {
     const mockServer = {
       cancelWait: vi.fn(),
       close: vi.fn(),
-      server: {},
       waitForCode: vi.fn().mockResolvedValue(null),
     };
 

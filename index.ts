@@ -149,7 +149,6 @@ interface BergetModel {
 
 interface CallbackResult {
   code: string;
-  state: string;
 }
 
 // === Model Fetching & Mapping ===
@@ -1089,7 +1088,6 @@ function isBergetTokenResponse(
 export function startCallbackServer(expectedState: string): Promise<{
   cancelWait: () => void;
   close: () => void;
-  server: http.Server;
   waitForCode: () => Promise<CallbackResult | null>;
 }> {
   return new Promise((resolve, reject) => {
@@ -1147,7 +1145,6 @@ export function startCallbackServer(expectedState: string): Promise<{
           activeSockets.clear();
           server.close();
         },
-        server,
         waitForCode: () => waitForCodePromise,
       });
     });
@@ -1192,7 +1189,7 @@ function handleOAuthRequest(
 
     res.writeHead(200, { Connection: 'close', 'Content-Type': 'text/html; charset=utf-8' });
     res.end(oauthResponseHtml(true, 'You can close this window and return to Pi.'));
-    settleWait({ code, state });
+    settleWait({ code });
   } catch {
     res.writeHead(500, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Internal error');
