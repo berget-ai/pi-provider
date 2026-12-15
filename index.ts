@@ -1216,7 +1216,7 @@ export function oauthResponseHtml(success: boolean, message: string): string {
  *          context, since single quotes are not escaped and this would introduce
  *          an XSS sink.
  */
-export function escapeHtml(s: string): string {
+function escapeHtml(s: string): string {
   return s
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
