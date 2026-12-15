@@ -196,6 +196,7 @@ function fallbackBergetModels(): Model<'openai-completions'>[] {
  *          coerced to 0 rather than failing — they're informational, and a bad
  *          value must not block model selection. Entries with no valid id are
  *          dropped, since there's no model to select without one.
+ * @param signal - Optional abort signal forwarded to the catalog request.
  * @throws `Failed to fetch models: <status> <statusText>` on non-2xx,
  *         `Malformed model list response: ...` when the body isn't an object
  *         with a `models` array.
@@ -319,6 +320,7 @@ interface SystemOneCatalogEntry {
  *          also per million tokens. Missing numeric fields coerce to 0 rather
  *          than dropping the model — a bad value must not block the user from
  *          having a classifier.
+ * @param signal - Optional abort signal forwarded to the catalog request.
  * @throws `Failed to fetch classifiers: <status> <statusText>` on non-2xx,
  *         `Malformed model catalog response: ...` when the body isn't an
  *         OpenAI-style `{ object: 'list', data: [...] }`.
@@ -1357,11 +1359,18 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       // merges it over the startup baseline by type + id. Classifiers therefore
       // refresh wherever pi calls `refreshModels` (e.g. the model selector), not
       // only at startup. A failing classifier fetch must not block the chat
-      // refresh, so it degrades to chat-only instead of throwing.
-      fetchModels: async () => {
-        const chat = await fetchBergetModels();
-        const classifiers =
-          classify === undefined ? [] : await fetchBergetClassifiers().catch(() => []);
+      // refresh, so it degrades to chat-only; cancellation is rethrown instead
+      // of being persisted as an empty classifier catalog.
+      fetchModels: async (context) => {
+        const chat = await fetchBergetModels(context.signal);
+        let classifiers: ClassifierModel<'typesafe-system-one'>[] = [];
+        if (classify !== undefined) {
+          try {
+            classifiers = await fetchBergetClassifiers(context.signal);
+          } catch (error) {
+            if (context.signal.aborted) throw error;
+          }
+        }
         return [...chat, ...classifiers];
       },
       id: 'berget',

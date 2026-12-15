@@ -135,6 +135,26 @@ describe('Model Fetching & Mapping', () => {
     await expect(fetchBergetModels()).rejects.toThrow('Failed to fetch models: 500');
   });
 
+  test('fetchBergetModels forwards the abort signal and rejects when aborted', async () => {
+    process.env.BERGET_API_URL = 'https://test-api.berget.ai';
+    const controller = new AbortController();
+    let receivedSignal: AbortSignal | null | undefined;
+
+    globalThis.fetch = (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      receivedSignal = init?.signal;
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new Error('The operation was aborted'));
+        });
+      });
+    };
+
+    const pending = fetchBergetModels(controller.signal);
+    expect(receivedSignal).toBe(controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toThrow('aborted');
+  });
+
   test('mapBergetModelToModel uses DEFAULT_MAX_TOKENS when not provided by API', () => {
     const apiModel = {
       contextWindow: 32_000,
