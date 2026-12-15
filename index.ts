@@ -1,14 +1,4 @@
-/**
- * Pi extension exposing Berget AI models as a custom provider.
- *
- * Exports an async factory function (the default export) that Pi awaits during
- * startup, so model discovery and provider registration complete before the
- * first prompt or model listing. The named exports implement the OAuth
- * Authorization Code + PKCE login/refresh flow and the model mapping used by
- * the entry point and the test suite.
- *
- * @packageDocumentation
- */
+/** Pi extension exposing Berget AI models as a custom provider. */
 import {
   createProvider,
   envApiKeyAuth,
@@ -45,17 +35,11 @@ function getOAuthTimeoutMs(): number {
 }
 
 // === Model Capability Overrides ===
-// Manual overrides for model capabilities not returned by /v1/models/chat.
-// Hugging Face model cards are the source of truth for these values.
 
 /**
  * Manual capability overrides for models whose `/v1/models/chat` entry is
- * wrong or incomplete. Keys are model ids; Hugging Face model cards are the
- * source of truth for reasoning, input modalities, and `maxTokens`.
- *
- * Override fragments target the `Model<'openai-completions'>` shape (api,
- * provider, and baseUrl are filled in by mapBergetModelToModel). Only the
- * capability fields a given model actually needs to override are set.
+ * wrong or incomplete. Hugging Face model cards are the source of truth for
+ * reasoning, input modalities, and `maxTokens`.
  */
 export const MODEL_OVERRIDES: Record<string, Partial<Model<'openai-completions'>>> = {
   'google/gemma-4-31B-it': {
@@ -190,17 +174,8 @@ function fallbackBergetModels(): Model<'openai-completions'>[] {
 // === Model Fetching & Mapping ===
 
 /**
- * Fetch the Berget chat model list and map each entry to a pi-ai
- * `Model<'openai-completions'>` for provider registration.
- *
- * @remarks - `GET /v1/models/chat` against {@link getApiUrl}. Numeric fields are
- *          coerced to 0 rather than failing — they're informational, and a bad
- *          value must not block model selection. Entries with no valid id are
- *          dropped, since there's no model to select without one.
- * @param signal - Optional abort signal forwarded to the catalog request.
- * @throws `Failed to fetch models: <status> <statusText>` on non-2xx,
- *         `Malformed model list response: ...` when the body isn't an object
- *         with a `models` array.
+ * Fetch the Berget chat model list (`GET /v1/models/chat`) and map each entry
+ * to a pi-ai `Model<'openai-completions'>`.
  */
 export async function fetchBergetModels(
   signal?: AbortSignal,
@@ -226,13 +201,8 @@ export async function fetchBergetModels(
 }
 
 /**
- * Map a {@link BergetModel} to a pi-ai `Model<'openai-completions'>`.
- *
- * @remarks Pricing is per-token in the API but per-million-token in Pi, so
- *          `input`/`output` are scaled by `1e6`. Defaults to `text`-only input,
- *          `reasoning: false`, and `DEFAULT_MAX_TOKENS`. The provider identity
- *          (`api`, `provider`, `baseUrl`) is fixed for every Berget model.
- *          Per-id {@link MODEL_OVERRIDES} are spread last and win on conflict.
+ * Map a {@link BergetModel} to a pi-ai `Model<'openai-completions'>`. API
+ * pricing is per token, Pi's cost fields are per million tokens.
  */
 export function mapBergetModelToModel(model: BergetModel): Model<'openai-completions'> {
   const base: Model<'openai-completions'> = {
@@ -259,9 +229,8 @@ export function mapBergetModelToModel(model: BergetModel): Model<'openai-complet
   return { ...base, ...MODEL_OVERRIDES[model.id] };
 }
 
-// Returns a usable BergetModel, or null when the entry has no valid id (a model
-// can't be selected without one). Numeric fields coerce to 0 rather than
-// dropping the model: the SDK treats contextWindow <= 0 as "unknown".
+// Numeric fields coerce to 0 rather than dropping the model: the SDK treats
+// contextWindow <= 0 as "unknown".
 function coerceBergetModel(entry: unknown): BergetModel | null {
   if (typeof entry !== 'object' || entry === null) return null;
   const record = entry as Record<string, unknown>;
@@ -279,7 +248,6 @@ function coerceBergetModel(entry: unknown): BergetModel | null {
 
 // === Classifier Models ===
 
-/** Context windows for known System One classifier models, keyed by catalog id. */
 const SYSTEM_ONE_CONTEXT_WINDOWS: Record<string, number> = {
   // Cloudflare documents a 64K context for the Clef decision models
   // (blog.cloudflare.com/clef-decision-models).
@@ -289,14 +257,13 @@ const SYSTEM_ONE_CONTEXT_WINDOWS: Record<string, number> = {
 };
 
 /**
- * Fallback context window for system-one models missing from
+ * Fallback for system-one models missing from
  * {@link SYSTEM_ONE_CONTEXT_WINDOWS}. Conservative on purpose: an understated
  * window only hides older turns, an overstated one sends requests that fail at
  * the inference API.
  */
 const DEFAULT_SYSTEM_ONE_CONTEXT_WINDOW = 8192;
 
-/** A validated `model_type: "system-one"` entry from the model catalog. */
 interface SystemOneCatalogEntry {
   id: string;
   inputPricePerMillion: number;
@@ -304,27 +271,18 @@ interface SystemOneCatalogEntry {
 }
 
 /**
- * Fetch the System One classifier models from the Berget model catalog and map
- * each entry to a pi-ai `ClassifierModel<'typesafe-system-one'>`.
+ * Fetch the System One classifier models from `GET /v1/models` and map each
+ * entry to a pi-ai `ClassifierModel<'typesafe-system-one'>`.
  *
- * @remarks - `GET /v1/models` against {@link getApiUrl}; only entries with
- *          `model_type: "system-one"` are kept. No lifecycle filtering on the
- *          client: the catalog never lists retired or hidden models (the
- *          inference API's `isPublicModel` rule), and deprecated models are
- *          intentionally still served until their end-of-life date. Ids
- *          are catalog ids (e.g. `Qwen/Qwen3.5-2B`): the wire payload sends
- *          `id` as the request `model`, and the server resolves full catalog
- *          ids per request. Context windows are not part of the catalog
- *          response, so they come from {@link SYSTEM_ONE_CONTEXT_WINDOWS},
- *          falling back to {@link DEFAULT_SYSTEM_ONE_CONTEXT_WINDOW}. Catalog
- *          prices (€/M tokens) pass through unchanged — pi-ai cost fields are
- *          also per million tokens. Missing numeric fields coerce to 0 rather
- *          than dropping the model — a bad value must not block the user from
- *          having a classifier.
- * @param signal - Optional abort signal forwarded to the catalog request.
- * @throws `Failed to fetch classifiers: <status> <statusText>` on non-2xx,
- *         `Malformed model catalog response: ...` when the body isn't an
- *         OpenAI-style `{ object: 'list', data: [...] }`.
+ * @remarks No lifecycle filtering on the client: the catalog never lists
+ *          retired or hidden models, and deprecated models are intentionally
+ *          still served until their end-of-life date. Ids are catalog ids
+ *          (e.g. `Qwen/Qwen3.5-2B`); the server resolves them per request.
+ *          Context windows are not part of the catalog response, so they come
+ *          from {@link SYSTEM_ONE_CONTEXT_WINDOWS}, falling back to
+ *          {@link DEFAULT_SYSTEM_ONE_CONTEXT_WINDOW}. Catalog prices (€/M
+ *          tokens) pass through unchanged — pi-ai cost fields are also per
+ *          million tokens.
  */
 export async function fetchBergetClassifiers(
   signal?: AbortSignal,
@@ -347,7 +305,6 @@ export async function fetchBergetClassifiers(
     .map((entry) => mapSystemOneToClassifier(entry));
 }
 
-/** Returns a validated catalog entry, or null when the entry isn't usable. */
 function coerceSystemOneEntry(entry: unknown): SystemOneCatalogEntry | null {
   if (typeof entry !== 'object' || entry === null) return null;
   const record = entry as Record<string, unknown>;
@@ -381,8 +338,8 @@ function mapSystemOneToClassifier(
     },
     id: entry.id,
     input: ['text'],
-    // Display name is the catalog id (e.g. `Qwen/Qwen3.5-2B`) — unambiguous in
-    // Pi's model list without inventing marketing names for upstream models.
+    // The catalog id is unambiguous in Pi's model list — no need to invent
+    // marketing names for upstream models.
     name: entry.id,
     provider: 'berget',
     type: 'classifier',
@@ -390,12 +347,11 @@ function mapSystemOneToClassifier(
 }
 
 /**
- * Resolve pi-ai's System One `classify` transport when the host pi exposes it
- * to extensions. Pi's extension loader only aliases a fixed set of pi-ai
- * entry points (root, `/compat`, `/oauth`, `/providers/all`) —
- * `api/typesafe-system-one` is not among them, so a static import would make
- * the whole extension fail to load. A caught dynamic import degrades
- * gracefully: `undefined` here means classifiers must not be registered.
+ * Resolve pi-ai's System One `classify` transport. Pi's extension loader only
+ * aliases a fixed set of pi-ai entry points (root, `/compat`, `/oauth`,
+ * `/providers/all`) — `api/typesafe-system-one` is not among them, so a static
+ * import would make the whole extension fail to load. `undefined` means
+ * classifiers must not be registered.
  */
 async function loadSystemOneClassify(): Promise<ClassifierFunction | undefined> {
   try {
@@ -408,17 +364,6 @@ async function loadSystemOneClassify(): Promise<ClassifierFunction | undefined> 
 
 // === OAuth (Authorization Code + PKCE) ===
 
-/**
- * Run the Berget OAuth 2.0 Authorization Code + PKCE login flow.
- *
- * Orchestrates: PKCE challenge/state → {@link buildAuthUrl} →
- * {@link collectAuthCode} → {@link exchangeToken}.
- *
- * @param callbacks - Pi OAuth callbacks (`onAuth`, `onPrompt`, optional
- *                   `onManualCodeInput`, `onProgress`).
- * @returns Access/refresh credentials with an expiry timestamp.
- * @throws `Missing authorization code` if no code is received.
- */
 export async function loginBerget(interaction: AuthInteraction): Promise<OAuthCredential> {
   const method = await interaction.prompt({
     message: 'How do you want to sign in?',
@@ -486,15 +431,9 @@ interface DeviceTokenErrorResponse {
 }
 
 /**
- * Run the Berget OAuth 2.0 Device Authorization Grant login flow.
- *
- * Requests a device/user code pair, surfaces it via the `device_code` auth
- * event (rendered natively by Pi), then polls the token endpoint until the
- * user approves, denies, or the code expires.
- *
- * @param interaction - Pi OAuth callbacks (`notify`, `signal`).
- * @returns Access/refresh credentials with an expiry timestamp.
- * @throws On denial, expiry, timeout, or authorization server errors.
+ * Run the Berget OAuth 2.0 Device Authorization Grant login flow: request a
+ * device/user code pair, surface it via the `device_code` auth event
+ * (rendered natively by Pi), then poll until approval, denial, or expiry.
  */
 export async function loginBergetDeviceFlow(
   interaction: AuthInteraction,
@@ -553,9 +492,8 @@ async function requestDeviceAuthorization(
 }
 
 /**
- * Map a token response body to a credential, or undefined when the body is
- * not a token response (i.e. an RFC 8628 error body to be handled by
- * {@link handleDevicePollError}). Exported for tests.
+ * Map a token response body to a credential, or `undefined` when the body is an
+ * RFC 8628 error (handled by {@link handleDevicePollError}). Exported for tests.
  */
 export function extractDeviceTokenResult(
   data: Record<string, unknown>,
@@ -575,13 +513,7 @@ export function extractDeviceTokenResult(
   };
 }
 
-/**
- * RFC 8628 token-poll error handling. Exported for tests.
- *
- * @returns `{ interval }` to adjust polling (slow_down), or throws a
- *          user-readable Error for terminal states. `authorization_pending`
- *          returns an empty object — keep polling unchanged.
- */
+/** RFC 8628 token-poll error handling. Exported for tests. */
 export function handleDevicePollError(
   errorData: DeviceTokenErrorResponse,
   intervalSeconds: number,
@@ -615,12 +547,11 @@ export function handleDevicePollError(
 }
 
 /**
- * Renders the QR matrix as half-block pairs: one character covers two
- * vertical modules using ▀/▄/█/space. Terminal cells are ~1:2 (w:h), so
- * one module = one char wide, half a char tall — i.e. square pixels.
- * Light blocks on the terminal's dark background — scannable on dark themes.
- * (Proven pattern from the opencode plugin; quadrant/sextant encodings were
- * tested there and rejected — stretched or unscannable.)
+ * Renders the QR matrix as half-block pairs: one character covers two vertical
+ * modules. Terminal cells are ~1:2 (w:h), so one module = one char wide, half a
+ * char tall — i.e. square pixels. Light blocks on the terminal's dark
+ * background so it scans on dark themes. Quadrant/sextant encodings were tried
+ * in the opencode plugin and rejected — stretched or unscannable.
  */
 function generateTerminalQrCode(data: string): string {
   // Error correction 'L' keeps the matrix one version smaller than 'M' for
@@ -747,11 +678,8 @@ function deviceFlowSleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * Build the Keycloak authorization-code URL.
- *
- * @remarks Uses the `CALLBACK_HOST` loopback redirect and the
- *          `openid email profile offline_access` scope — `offline_access` is
- *          what yields the refresh token the refresh path depends on.
+ * Build the Keycloak authorization-code URL. `offline_access` in the scope is
+ * what yields the refresh token the refresh path depends on.
  */
 export function buildAuthUrl(challenge: string, state: string): string {
   const authBaseUrl = getAuthUrl();
@@ -768,10 +696,8 @@ export function buildAuthUrl(challenge: string, state: string): string {
 }
 
 /**
- * Generate a PKCE code verifier and S256 code challenge.
- *
- * @remarks The verifier is 96 random bytes, base64url-encoded to a
- *          128-character string within RFC 7636's 43–128-character range.
+ * Generate a PKCE code verifier and S256 code challenge. 96 random bytes
+ * base64url-encode to 128 characters — within RFC 7636's 43–128 range.
  */
 export async function generatePKCE(): Promise<{ challenge: string; verifier: string }> {
   const verifierBytes = new Uint8Array(96);
@@ -784,15 +710,6 @@ export async function generatePKCE(): Promise<{ challenge: string; verifier: str
   return { challenge, verifier };
 }
 
-/**
- * Exchange an authorization code for OAuth tokens.
- *
- * @remarks Expiry is set with an `ACCESS_TOKEN_EXPIRY_BUFFER_MS` (60 s) lead
- *          buffer (`now + expires_in*1000 − 60s`) so a token expiring mid-request
- *          still triggers a refresh.
- * @throws `Token exchange failed: <status> <body>` on non-2xx.
- * @throws `Invalid token response: ...` when the body isn't a valid Keycloak token response.
- */
 export async function exchangeToken(
   code: string,
   verifier: string,
@@ -833,14 +750,10 @@ export async function exchangeToken(
 }
 
 /**
- * Collect an authorization code from the loopback callback server.
+ * Collect an authorization code from the loopback callback server, falling back
+ * to manual entry.
  *
- * Falls back to manual entry via `onPrompt` when no code arrives from the
- * callback (e.g. state mismatch, network error).
- *
- * @param serverFactory - Injectable server factory, defaulting to
- *        {@link startCallbackServer} so tests can pass a mock.
- * @returns The code, or `null` to trigger `onPrompt` fallback.
+ * @param serverFactory - Injectable so tests can pass a mock.
  */
 export async function collectAuthCode(
   interaction: AuthInteraction,
@@ -856,7 +769,7 @@ export async function collectAuthCode(
     callbackServer = await serverFactory(state);
     throwIfLoginAborted(signal);
 
-    // Surface the auth URL. `notify` is fire-and-forget for UI events.
+    // `notify` is fire-and-forget for UI events.
     interaction.notify({
       instructions:
         'Complete login in your browser. If the browser is on another machine, paste the full redirect URL here.',
@@ -865,9 +778,8 @@ export async function collectAuthCode(
     });
 
     // Race the loopback callback server against a `manual_code` prompt.
-    // `resolveManualCode` runs the prompt concurrently with `waitForCode` and
-    // times out via `getOAuthTimeoutMs()`, preserving the two-phase race that
-    // `oauth-callback-errors.test.ts` encodes.
+    // `resolveManualCode` times out via `getOAuthTimeoutMs()`, preserving the
+    // two-phase race that `oauth-callback-errors.test.ts` encodes.
     let code: null | string = await resolveManualCode(callbackServer, interaction);
 
     throwIfLoginAborted(signal);
@@ -901,13 +813,6 @@ export async function collectAuthCode(
 /**
  * Resolve a code from manual input, racing the callback server.
  *
- * Runs a `manual_code` prompt concurrently with {@link startCallbackServer}'s
- * `waitForCode`; a manual code cancels the server wait and vice versa. Phase 2
- * times out via {@link getOAuthTimeoutMs}.
- *
- * @remarks The manual-input promise is intentionally left to settle in the
- *          background if phase 1 returns via the callback — it only mutates
- *          locals and calls `cancelWait`, which are no-ops by then.
  * @returns The code, `null` to fall through to the `text` prompt (timeout/no
  *          input), or rethrows the manual-input rejection.
  */
@@ -920,10 +825,10 @@ export async function resolveManualCode(
   let manualInput: string | undefined;
   let manualError: Error | undefined;
 
-  // Runs concurrently with waitForCode so a manual code can cancel the server
-  // wait. The .catch records the rejection for phase 2 and prevents an
-  // unhandled rejection. We cannot await this promise before returning: the
-  // prompt may resolve or reject only after the caller has moved on.
+  // Runs concurrently with waitForCode and is intentionally left to settle in
+  // the background if phase 1 returns via the callback — it only mutates locals
+  // and calls cancelWait, which are no-ops by then. The .catch records the
+  // rejection for phase 2 and prevents an unhandled rejection.
   const manualPromise = interaction
     .prompt({
       message: 'Enter the authorization code from the callback URL',
@@ -977,19 +882,14 @@ export async function resolveManualCode(
   }
 }
 
-/**
- * Extract an authorization code from manual user input.
- *
- * @remarks Tries to parse `input` as a URL and read its `code` query param;
- *          if that fails, treats `input` as a raw code.
- */
+/** Extract an authorization code from a pasted callback URL or a raw code. */
 export function parseCodeFromInput(input: string): string {
   try {
     const url = new URL(input);
     const code = url.searchParams.get('code');
     if (code) return code;
   } catch {
-    // Not a URL, treat as raw code
+    // Not a URL — fall through to the raw code.
   }
   return input;
 }
@@ -997,7 +897,7 @@ export function parseCodeFromInput(input: string): string {
 // === Token Refresh ===
 
 // Refresh retry policy for transient failures (429 rate limit, 5xx server
-// errors). Total attempts (initial + retries).
+// errors). `REFRESH_MAX_ATTEMPTS` counts the initial attempt plus retries.
 const REFRESH_MAX_ATTEMPTS = 3;
 const REFRESH_BACKOFF_BASE_MS = 1000;
 // The auth rate limiter can ask for waits far beyond a usable UX (its window
@@ -1006,18 +906,9 @@ const REFRESH_BACKOFF_BASE_MS = 1000;
 const REFRESH_RETRY_AFTER_CAP_MS = 60 * 1000;
 
 /**
- * Refresh an expired access token via `POST /v1/auth/refresh`.
- *
- * @remarks Same `ACCESS_TOKEN_EXPIRY_BUFFER_MS` (60 s) expiry buffer as
- *          {@link exchangeToken}. When the server omits a new refresh token, the
- *          previous one is reused (`data.refresh_token || credentials.refresh`).
- *          Retries up to {@link REFRESH_MAX_ATTEMPTS} times on transient
- *          failures (HTTP 429 and 5xx), honoring a bounded `Retry-After`
- *          header and otherwise using exponential backoff. 4xx responses other
- *          than 429 are permanent and fail immediately.
- * @throws `Token refresh failed: <status> <body>` on a non-retryable status or
- *         after exhausting retries.
- * @throws `Invalid token response: ...` when the body isn't a valid Berget token response.
+ * Refresh an expired access token via `POST /v1/auth/refresh`. Retries up to
+ * {@link REFRESH_MAX_ATTEMPTS} times on 429 and 5xx, honoring a bounded
+ * `Retry-After` or falling back to exponential backoff; other 4xx are permanent.
  */
 export async function refreshBergetToken(
   credentials: OAuthCredential,
@@ -1061,8 +952,6 @@ export async function refreshBergetToken(
     }
 
     const retryAfterMs = parseRetryAfterMs(response.headers.get('Retry-After'));
-    // A Retry-After beyond the cap means the server wants a wait longer than a
-    // user can tolerate (e.g. the 30-minute auth rate-limit window) — fail fast.
     if (retryAfterMs !== undefined && retryAfterMs > REFRESH_RETRY_AFTER_CAP_MS) {
       throw error;
     }
@@ -1071,8 +960,9 @@ export async function refreshBergetToken(
   }
 }
 
-// Milliseconds of setTimeout/setInterval precision Node coalesces — a wait
-// scheduled this close to now resolves effectively immediately.
+// setTimeout(0) coalesces to ~1 ms, so sub-millisecond waits use setImmediate
+// instead — vitest fake timers hang on zero-delay setTimeout callbacks because
+// they are never drained without an explicit advanceTimersByTime.
 const IMMEDIATE_WAIT_MS = 1;
 
 function scheduledWait(ms: number, callback: () => void): () => void {
@@ -1157,9 +1047,6 @@ function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
         reject(error instanceof Error ? error : new Error(String(error)));
       }
     };
-    // setImmediate for sub-millisecond waits: vitest fake timers hang on
-    // zero-delay setTimeout callbacks (never drained without an explicit
-    // advanceTimersByTime), and setTimeout(0) is coalesced to ~1 ms anyway.
     const cancel = scheduledWait(ms, () => {
       signal?.removeEventListener('abort', onAbort);
       resolve();
@@ -1196,14 +1083,9 @@ function isBergetTokenResponse(
 // === Callback Server ===
 
 /**
- * Start the local OAuth callback server on the loopback address
- * (`CALLBACK_HOST`:`CALLBACK_PORT`).
- *
- * @remarks Binds `127.0.0.1` explicitly rather than `localhost` to avoid IPv6
- *          dual-stack mismatch (`localhost` resolving to `::1` while the server
- *          binds `127.0.0.1`). The bind address is not runtime-configurable.
- * @returns An object with `cancelWait`, `close`, and `waitForCode`.
- * @throws `Port <CALLBACK_PORT> is already in use` on `EADDRINUSE`.
+ * Start the local OAuth callback server on the loopback address. Binds
+ * `127.0.0.1` explicitly rather than `localhost` to avoid IPv6 dual-stack
+ * mismatch (`localhost` resolving to `::1` while the server binds `127.0.0.1`).
  */
 export function startCallbackServer(expectedState: string): Promise<{
   cancelWait: () => void;
@@ -1211,8 +1093,8 @@ export function startCallbackServer(expectedState: string): Promise<{
   waitForCode: () => Promise<CallbackResult | null>;
 }> {
   return new Promise((resolve, reject) => {
-    // Returns whether this call was the one that settled the wait, so the
-    // handler can tell the browser when its code is no longer wanted.
+    // Returns whether this call settled the wait, so the handler can tell the
+    // browser when its code is no longer wanted.
     let settleWait: ((value: CallbackResult | null) => boolean) | null = null;
     let settled = false;
 
@@ -1329,9 +1211,6 @@ function handleOAuthRequest(
   }
 }
 
-/**
- * Build the browser-facing success/failure response page for the callback.
- */
 export function oauthResponseHtml(success: boolean, message: string): string {
   const color = success ? '#4ade80' : '#f87171';
   const bg = success ? 'rgba(74,222,128,0.3)' : 'rgba(248,113,113,0.3)';
@@ -1343,11 +1222,8 @@ export function oauthResponseHtml(success: boolean, message: string): string {
 }
 
 /**
- * Escape a string for safe interpolation as HTML text content.
- *
- * @remarks Safe for HTML **text content only** — do NOT reuse in an attribute
- *          context, since single quotes are not escaped and this would introduce
- *          an XSS sink.
+ * Escape for HTML **text content only** — do NOT reuse in an attribute context:
+ * single quotes are not escaped, which would introduce an XSS sink.
  */
 function escapeHtml(s: string): string {
   return s
@@ -1359,9 +1235,6 @@ function escapeHtml(s: string): string {
 
 // === Helpers ===
 
-/**
- * Normalize a `RequestInfo | URL` input to a URL string.
- */
 export function resolveInputUrl(input: RequestInfo | URL): string {
   if (typeof input === 'string') return input;
   if (input instanceof URL) return input.toString();
@@ -1398,11 +1271,8 @@ function getInferenceUrl(): string {
 // === Extension Entry Point ===
 
 /**
- * Pi extension entry point. Pi awaits this async factory during startup so
- * model discovery and provider registration complete before the first prompt
- * or `pi --list-models`. Registers the `berget` provider with OpenAI-compatible
- * streaming, the inference base URL, the OAuth login/refresh functions, and
- * the System One classifier transport.
+ * Pi awaits this async factory during startup, so model discovery and provider
+ * registration complete before the first prompt or `pi --list-models`.
  */
 export default async function (pi: ExtensionAPI): Promise<void> {
   // One shared deadline bounds both startup catalog requests so a hanging
@@ -1432,14 +1302,12 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       },
       baseUrl: getInferenceUrl(),
       classifiers: classify === undefined ? undefined : { 'typesafe-system-one': { classify } },
-      // `fetchModels` is the `ModelsStore`-persisted refresh path. It returns
-      // every model type (chat + classifiers, all pi-ai `ProviderModel`s), so
-      // `createProvider` persists and statically restores the whole overlay and
-      // merges it over the startup baseline by type + id. Classifiers therefore
-      // refresh wherever pi calls `refreshModels` (e.g. the model selector), not
-      // only at startup. A failing classifier fetch must not block the chat
-      // refresh, so it degrades to chat-only; cancellation is rethrown instead
-      // of being persisted as an empty classifier catalog.
+      // `fetchModels` is the `ModelsStore`-persisted refresh path: it returns
+      // every model type, so `createProvider` persists and statically restores
+      // the whole overlay and classifiers refresh wherever pi calls
+      // `refreshModels`, not only at startup. A failing classifier fetch must
+      // not block the chat refresh, so it degrades to chat-only; cancellation is
+      // rethrown instead of being persisted as an empty classifier catalog.
       fetchModels: async (context) => {
         const chat = await fetchBergetModels(context.signal);
         let classifiers: ClassifierModel<'typesafe-system-one'>[] = [];
@@ -1459,13 +1327,6 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   );
 }
 
-/**
- * Build the Berget {@link OAuthAuth} by adapting the PKCE login/refresh flow to
- * `createProvider`'s `login`/`refresh`/`toAuth` shape.
- *
- * @remarks `toAuth` replaces the legacy `getApiKey: (cred) => cred.access` —
- *          the stored OAuth access token becomes the request `apiKey`.
- */
 function bergetOAuthAuth(): OAuthAuth {
   return {
     isSubscription: true,
