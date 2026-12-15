@@ -775,31 +775,18 @@ export async function exchangeToken(code: string, verifier: string): Promise<OAu
 /**
  * Collect an authorization code from the loopback callback server.
  *
- * Thin wrapper over {@link _collectAuthCode} using the real
- * {@link startCallbackServer}. Falls back to manual entry via `onPrompt` when
- * no code arrives from the callback (e.g. state mismatch, network error).
+ * Falls back to manual entry via `onPrompt` when no code arrives from the
+ * callback (e.g. state mismatch, network error).
  *
+ * @param serverFactory - Injectable server factory, defaulting to
+ *        {@link startCallbackServer} so tests can pass a mock.
  * @returns The code, or `null` to trigger `onPrompt` fallback.
  */
 export async function collectAuthCode(
   interaction: AuthInteraction,
   authUrl: string,
   state: string,
-): Promise<null | string> {
-  return _collectAuthCode(interaction, authUrl, state, startCallbackServer);
-}
-
-/**
- * Testable core of {@link collectAuthCode} with an injectable server factory.
- *
- * @internal Exported (prefixed `_`) solely so tests can inject a mock
- *           `serverFactory` in place of {@link startCallbackServer}.
- */
-export async function _collectAuthCode(
-  interaction: AuthInteraction,
-  authUrl: string,
-  state: string,
-  serverFactory: typeof startCallbackServer,
+  serverFactory: typeof startCallbackServer = startCallbackServer,
 ): Promise<null | string> {
   let callbackServer: Awaited<ReturnType<typeof startCallbackServer>> | null = null;
 
