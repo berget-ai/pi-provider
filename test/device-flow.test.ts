@@ -150,6 +150,57 @@ describe('device flow', () => {
     await expect(loginBergetDeviceFlow(interaction)).rejects.toThrow('Failed to start device flow');
   });
 
+  test('forwards the abort signal to device authorization and token polls', async () => {
+    const controller = new AbortController();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal);
+      const url = resolveInputUrl(input);
+      if (url.includes('/auth/device')) {
+        return Promise.resolve(jsonResponse(DEVICE_RESPONSE));
+      }
+      return Promise.resolve(jsonResponse(SUCCESS_TOKENS));
+    };
+    const interaction: AuthInteraction = {
+      ...mockInteraction(),
+      signal: controller.signal,
+    };
+
+    await loginBergetDeviceFlow(interaction);
+
+    expect(signals).toEqual([controller.signal, controller.signal]);
+  });
+
+  test('rejects promptly when aborted during a token poll', async () => {
+    const controller = new AbortController();
+    let markPollStarted!: () => void;
+    const pollStarted = new Promise<void>((resolve) => {
+      markPollStarted = resolve;
+    });
+    globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = resolveInputUrl(input);
+      if (url.includes('/auth/device')) {
+        return Promise.resolve(jsonResponse(DEVICE_RESPONSE));
+      }
+      markPollStarted();
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new Error('The operation was aborted'));
+        });
+      });
+    };
+    const interaction: AuthInteraction = {
+      ...mockInteraction(),
+      signal: controller.signal,
+    };
+
+    const pending = loginBergetDeviceFlow(interaction);
+    await pollStarted;
+    controller.abort();
+
+    await expect(pending).rejects.toThrow('Login cancelled');
+  });
+
   test('extractDeviceTokenResult only maps complete token responses', () => {
     expect(extractDeviceTokenResult({ error: 'authorization_pending' })).toBeUndefined();
     expect(extractDeviceTokenResult({ access_token: 'a', expires_in: 300 })).toBeUndefined();

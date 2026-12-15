@@ -241,4 +241,100 @@ describe('OAuth Callback Error Handling', () => {
     );
     expect(code).toBe('prompt-code');
   });
+
+  // --- Abort handling: cancellation settles promptly and skips fallback prompts ---
+
+  test('collectAuthCode rejects and closes the server when aborted while waiting', async () => {
+    const controller = new AbortController();
+    let settleWait!: (value: null) => void;
+    const waiting = new Promise<null>((resolve) => {
+      settleWait = resolve;
+    });
+    const mockServer = {
+      cancelWait: vi.fn(() => {
+        settleWait(null);
+      }),
+      close: vi.fn(),
+      waitForCode: vi.fn(() => waiting),
+    };
+    const mockServerFactory = vi.fn().mockResolvedValue(mockServer);
+    const interaction = {
+      ...mockInteraction({ manualCode: () => new Promise(() => {}) }),
+      signal: controller.signal,
+    };
+
+    const pending = collectAuthCode(
+      interaction,
+      'https://auth.berget.ai',
+      'test-state',
+      mockServerFactory,
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.abort();
+
+    await expect(pending).rejects.toThrow('Login cancelled');
+    expect(mockServer.close).toHaveBeenCalled();
+    expect(interaction.prompt).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'text' }));
+  });
+
+  test('collectAuthCode rejects before starting the server when already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const mockServerFactory = vi.fn();
+    const interaction = {
+      ...mockInteraction(),
+      signal: controller.signal,
+    };
+
+    await expect(
+      collectAuthCode(interaction, 'https://auth.berget.ai', 'test-state', mockServerFactory),
+    ).rejects.toThrow('Login cancelled');
+    expect(mockServerFactory).not.toHaveBeenCalled();
+  });
+
+  test('resolveManualCode clears its timeout after a manual code wins', async () => {
+    vi.useFakeTimers();
+    try {
+      process.env.BERGET_OAUTH_TIMEOUT_MS = '1000';
+      const mockServer = {
+        cancelWait: vi.fn(),
+        close: vi.fn(),
+        waitForCode: vi.fn().mockResolvedValue(null),
+      };
+      const interaction = mockInteraction({ manualCode: () => Promise.resolve('manual-code') });
+
+      const code = await resolveManualCode(mockServer, interaction);
+
+      expect(code).toBe('manual-code');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('invalid BERGET_OAUTH_TIMEOUT_MS falls back to the default timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      process.env.BERGET_OAUTH_TIMEOUT_MS = 'not-a-number';
+      const mockServer = {
+        cancelWait: vi.fn(),
+        close: vi.fn(),
+        waitForCode: vi.fn().mockResolvedValue(null),
+      };
+      const interaction = mockInteraction({ manualCode: () => new Promise(() => {}) });
+
+      let settled = false;
+      const pending = resolveManualCode(mockServer, interaction).then((code) => {
+        settled = true;
+        return code;
+      });
+
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
