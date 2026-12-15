@@ -17,4 +17,3 @@ headings against the package version to show extension update notices.
 ### Changed
 
 - Host Pi packages are declared with `"*"` peer ranges.
-- The documented minimum Pi version is now 1.10.0.
