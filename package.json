@@ -25,7 +25,7 @@
   "bugs": "https://github.com/berget-ai/pi-provider/issues",
   "homepage": "https://berget.ai",
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=22.22.1"
   },
   "packageManager": "pnpm@11.9.0",
   "scripts": {
@@ -56,23 +56,23 @@
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
-    "@earendil-works/pi-ai": "^1.5.0",
-    "@earendil-works/pi-coding-agent": "^1.5.0",
-    "@types/node": "^26.6.6",
+    "@earendil-works/pi-ai": "^1.10.0",
+    "@earendil-works/pi-coding-agent": "^1.10.0",
+    "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
     "@vitest/eslint-plugin": "^1.6.28",
-    "eslint": "^10.14.0",
-    "eslint-config-prettier": "^10.1.8",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-prettier": "^5.5.7",
     "eslint-plugin-promise": "^7.3.0",
-    "eslint-plugin-sonarjs": "^4.2.2",
+    "eslint-plugin-sonarjs": "^4.2.3",
     "eslint-plugin-tsdoc": "^0.5.4",
     "eslint-plugin-unicorn": "^64.0.0",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
-    "prettier": "^3.9.10",
+    "lint-staged": "^17.7.0",
+    "prettier": "^3.10.2",
     "typescript": "^5.0.0",
-    "typescript-eslint": "^8.72.1",
+    "typescript-eslint": "^8.75.0",
     "vitest": "^3.0.0"
   },
   "peerDependencies": {
