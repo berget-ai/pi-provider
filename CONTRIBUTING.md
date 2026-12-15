@@ -28,6 +28,23 @@ pi -e ./index.ts
 
 > **Tip:** For iterative development, place the extension in `~/.pi/agent/extensions/pi-provider` or `.pi/extensions/pi-provider` and use `/reload` in Pi to pick up changes after each edit.
 
+## Commit conventions
+
+Commits are checked by Git hooks (installed by `husky` on install):
+
+- `pre-commit` — `gitleaks` scans staged changes for secrets, then `lint-staged` formats/lints staged files.
+- `commit-msg` — `commitlint` enforces [Conventional Commits](https://www.conventionalcommits.org/) (`type: subject`, e.g. `fix(auth): bound token-refresh retries`).
+
+Allowed types: `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `release`, `revert`, `style`, `test`. The `release` type is used by the publish workflow.
+
+Local prerequisites:
+
+- `gitleaks` >= 8.19 (`brew install gitleaks`). Without it the `pre-commit` hook fails with an install hint.
+
+Bypassing: `git commit --no-verify` or `HUSKY=0 git commit ...`.
+
+Note that the hooks only run locally — commits made through the GitHub web UI and squash-merge PR titles are not validated.
+
 ## Architecture
 
 The extension follows the [async factory function](https://pi.dev/docs/latest/extensions#async-factory-functions) pattern recommended by the Pi documentation. This means Pi awaits the extension's default export before continuing startup, so models are available for `pi --list-models` and interactive use immediately.

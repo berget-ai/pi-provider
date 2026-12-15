@@ -1,1 +1,9 @@
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "gitleaks not found — install it (>= 8.19): brew install gitleaks" >&2
+  exit 1
+fi
+if ! gitleaks git --staged --redact --no-banner -v; then
+  echo "gitleaks scan failed — see findings above, or upgrade gitleaks to >= 8.19: brew upgrade gitleaks" >&2
+  exit 1
+fi
 npx lint-staged
