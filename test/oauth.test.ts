@@ -501,7 +501,7 @@ describe('OAuth callback server HTTP branches', () => {
     // The browser must not be told it succeeded when nobody will read the code.
     expect(late.status).toBe(409);
     expect(pageMessage(late.body)).toBe(
-      'This login attempt has already finished. Return to Pi and start again.',
+      'This login attempt has already finished. Return to Pi and paste the code from the address bar, or start again.',
     );
   });
 });

@@ -878,7 +878,7 @@ export async function resolveManualCode(
   const winner = await Promise.race([manualPromise, timeoutPromise]);
 
   if (winner === null) {
-    // Timeout — fall through to the text prompt in _collectAuthCode.
+    // Timeout — fall through to the text prompt in collectAuthCode.
     return null;
   }
 
@@ -1082,7 +1082,7 @@ function isBergetTokenResponse(
  * @remarks Binds `127.0.0.1` explicitly rather than `localhost` to avoid IPv6
  *          dual-stack mismatch (`localhost` resolving to `::1` while the server
  *          binds `127.0.0.1`). The bind address is not runtime-configurable.
- * @returns An object with `cancelWait`, `close`, `server`, and `waitForCode`.
+ * @returns An object with `cancelWait`, `close`, and `waitForCode`.
  * @throws `Port <CALLBACK_PORT> is already in use` on `EADDRINUSE`.
  */
 export function startCallbackServer(expectedState: string): Promise<{
@@ -1195,7 +1195,7 @@ function handleOAuthRequest(
       res.end(
         oauthResponseHtml(
           false,
-          'This login attempt has already finished. Return to Pi and start again.',
+          'This login attempt has already finished. Return to Pi and paste the code from the address bar, or start again.',
         ),
       );
       return;
