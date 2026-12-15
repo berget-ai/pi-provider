@@ -181,10 +181,6 @@ export async function fetchBergetModels(): Promise<Model<'openai-completions'>[]
     throw new Error('Malformed model list response: expected { models: [...] }');
   }
   const raw = (data as Record<string, unknown>).models as unknown[];
-  // Numeric fields (contextWindow, pricing) are informational — a bad value must
-  // not block the user from selecting the model, so coerce to 0 (the SDK
-  // treats contextWindow <= 0 as "unknown"). Drop entries with no valid id,
-  // since there is no model to select without one.
   return raw
     .map((entry) => coerceBergetModel(entry))
     .filter((model): model is BergetModel => model !== null)
@@ -226,9 +222,8 @@ export function mapBergetModelToModel(model: BergetModel): Model<'openai-complet
 }
 
 // Returns a usable BergetModel, or null when the entry has no valid id (a model
-// can't be selected without one). Numeric fields are coerced to 0 on bad/missing
-// values rather than dropping the model — they're informational and a bad value
-// must not block the user from using the model.
+// can't be selected without one). Numeric fields coerce to 0 rather than
+// dropping the model: the SDK treats contextWindow <= 0 as "unknown".
 function coerceBergetModel(entry: unknown): BergetModel | null {
   if (typeof entry !== 'object' || entry === null) return null;
   const record = entry as Record<string, unknown>;
@@ -864,11 +859,8 @@ export async function resolveManualCode(
 
   // Runs concurrently with waitForCode so a manual code can cancel the server
   // wait. The .catch records the rejection for phase 2 and prevents an
-  // unhandled rejection. NB: if phase 1 returns via the callback, this promise
-  // is intentionally left to settle in the background — it only mutates locals
-  // and calls cancelWait, which are no-ops by then. We cannot await it before
-  // returning because the prompt may resolve/reject only after the caller has
-  // moved on.
+  // unhandled rejection. We cannot await this promise before returning: the
+  // prompt may resolve or reject only after the caller has moved on.
   const manualPromise = interaction
     .prompt({
       message: 'Enter the authorization code from the callback URL',
