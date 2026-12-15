@@ -491,17 +491,17 @@ describe('OAuth callback server HTTP branches', () => {
     expect(await server.waitForCode()).toBeNull();
   });
 
-  // Characterisation: once a failure branch has settled the wait, a later valid
-  // callback is still answered with the success page even though nobody reads
-  // the code any more.
-  test('a valid callback after the wait settled renders the success page', async () => {
+  test('a valid callback after the wait settled renders a failure page', async () => {
     server = await startCallbackServer('expected-state');
     await callbackRequest('/callback?code=the-code&state=wrong-state');
     expect(await server.waitForCode()).toBeNull();
 
     const late = await callbackRequest('/callback?code=late-code&state=expected-state');
 
-    expect(late.status).toBe(200);
-    expect(pageMessage(late.body)).toBe('You can close this window and return to Pi.');
+    // The browser must not be told it succeeded when nobody will read the code.
+    expect(late.status).toBe(409);
+    expect(pageMessage(late.body)).toBe(
+      'This login attempt has already finished. Return to Pi and start again.',
+    );
   });
 });

@@ -1091,16 +1091,19 @@ export function startCallbackServer(expectedState: string): Promise<{
   waitForCode: () => Promise<CallbackResult | null>;
 }> {
   return new Promise((resolve, reject) => {
-    let settleWait: ((value: CallbackResult | null) => void) | null = null;
+    // Returns whether this call was the one that settled the wait, so the
+    // handler can tell the browser when its code is no longer wanted.
+    let settleWait: ((value: CallbackResult | null) => boolean) | null = null;
     let settled = false;
 
     const activeSockets = new Set<Socket>();
 
     const waitForCodePromise = new Promise<CallbackResult | null>((resolve) => {
-      settleWait = (value: CallbackResult | null): void => {
-        if (settled) return;
+      settleWait = (value: CallbackResult | null): boolean => {
+        if (settled) return false;
         settled = true;
         resolve(value);
+        return true;
       };
     });
 
@@ -1155,7 +1158,7 @@ function handleOAuthRequest(
   request: http.IncomingMessage,
   res: http.ServerResponse,
   expectedState: string,
-  settleWait: (value: CallbackResult | null) => void,
+  settleWait: (value: CallbackResult | null) => boolean,
 ): void {
   try {
     const parsed = new URL(request.url || '/', 'http://localhost');
@@ -1187,9 +1190,19 @@ function handleOAuthRequest(
       return;
     }
 
+    if (!settleWait({ code })) {
+      res.writeHead(409, { Connection: 'close', 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        oauthResponseHtml(
+          false,
+          'This login attempt has already finished. Return to Pi and start again.',
+        ),
+      );
+      return;
+    }
+
     res.writeHead(200, { Connection: 'close', 'Content-Type': 'text/html; charset=utf-8' });
     res.end(oauthResponseHtml(true, 'You can close this window and return to Pi.'));
-    settleWait({ code });
   } catch {
     res.writeHead(500, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Internal error');
