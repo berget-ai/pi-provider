@@ -1304,14 +1304,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   // System One transport (loadSystemOneClassify), or the catalog fetch fails,
   // the provider loads without classifiers — chat models are unaffected.
   const classify = await loadSystemOneClassify();
-  let classifiers: ClassifierModel<'typesafe-system-one'>[] = [];
-  if (classify !== undefined) {
-    try {
-      classifiers = await fetchBergetClassifiers();
-    } catch {
-      classifiers = [];
-    }
-  }
+  const classifiers: ClassifierModel<'typesafe-system-one'>[] =
+    classify === undefined ? [] : await fetchBergetClassifiers().catch(() => []);
 
   pi.registerProvider(
     createProvider({
