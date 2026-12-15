@@ -1,5 +1,6 @@
 import vitest from '@vitest/eslint-plugin';
 import eslintConfigPrettier from 'eslint-config-prettier';
+import pluginN from 'eslint-plugin-n';
 import prettier from 'eslint-plugin-prettier';
 import pluginPromise from 'eslint-plugin-promise';
 import sonarjs from 'eslint-plugin-sonarjs';
@@ -26,6 +27,17 @@ export default tseslint.config(
   {
     files: ['**/*.{js,mjs,cjs,jsx}'],
     ...tseslint.configs.disableTypeChecked,
+  },
+  pluginN.configs['flat/recommended-module'],
+  {
+    // eslint-plugin-n false positives in this repo:
+    // - no-missing-import cannot resolve extensionless TS imports ("../index").
+    // - no-unsupported-features/node-builtins reports crypto.getRandomValues and
+    //   crypto.subtle as Node >=23, well above engines.node (>=22.22.1).
+    rules: {
+      'n/no-missing-import': 'off',
+      'n/no-unsupported-features/node-builtins': 'off',
+    },
   },
   pluginPromise.configs['flat/recommended'],
   sonarjs.configs.recommended,
