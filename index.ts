@@ -1082,11 +1082,8 @@ function isKeycloakTokenResponse(
   return (
     typeof data === 'object' &&
     data !== null &&
-    'access_token' in data &&
     typeof (data as Record<string, unknown>).access_token === 'string' &&
-    'expires_in' in data &&
     typeof (data as Record<string, unknown>).expires_in === 'number' &&
-    'refresh_token' in data &&
     typeof (data as Record<string, unknown>).refresh_token === 'string'
   );
 }
@@ -1097,9 +1094,7 @@ function isBergetTokenResponse(
   return (
     typeof data === 'object' &&
     data !== null &&
-    'token' in data &&
     typeof (data as Record<string, unknown>).token === 'string' &&
-    'expires_in' in data &&
     typeof (data as Record<string, unknown>).expires_in === 'number'
   );
 }
