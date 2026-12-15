@@ -30,6 +30,7 @@ import QRCode from 'qrcode';
 // === Constants ===
 
 const DEFAULT_MAX_TOKENS = 32_768;
+const STARTUP_FETCH_TIMEOUT_MS = 5000;
 const ACCESS_TOKEN_EXPIRY_BUFFER_MS = 60 * 1000;
 const KEYCLOAK_CLIENT_ID = 'berget-code';
 const CALLBACK_PORT = 8787;
@@ -147,8 +148,42 @@ interface BergetModel {
   outputPricePerToken: number;
 }
 
+// Snapshot of the public chat catalog used when startup discovery fails or
+// times out, so an offline machine or API outage does not prevent the provider
+// from registering. Successful discovery replaces this list wholesale.
+const FALLBACK_CHAT_MODELS: BergetModel[] = [
+  {
+    contextWindow: 32_768,
+    id: 'mistralai/Mistral-Small-3.2-24B-Instruct-2506',
+    inputPricePerToken: 0.000_000_3,
+    outputPricePerToken: 0.000_000_3,
+  },
+  {
+    contextWindow: 1_048_576,
+    id: 'zai-org/GLM-5.3-Flash',
+    inputPricePerToken: 0.000_000_25,
+    outputPricePerToken: 0.000_000_5,
+  },
+  {
+    contextWindow: 327_680,
+    id: 'moonshotai/Kimi-K3.1-Pro',
+    inputPricePerToken: 0.000_003,
+    outputPricePerToken: 0.000_01,
+  },
+  {
+    contextWindow: 262_144,
+    id: 'google/gemma-4-31B-it',
+    inputPricePerToken: 0.000_000_25,
+    outputPricePerToken: 0.000_000_5,
+  },
+];
+
 interface CallbackResult {
   code: string;
+}
+
+function fallbackBergetModels(): Model<'openai-completions'>[] {
+  return FALLBACK_CHAT_MODELS.map((model) => mapBergetModelToModel(model));
 }
 
 // === Model Fetching & Mapping ===
@@ -165,9 +200,11 @@ interface CallbackResult {
  *         `Malformed model list response: ...` when the body isn't an object
  *         with a `models` array.
  */
-export async function fetchBergetModels(): Promise<Model<'openai-completions'>[]> {
+export async function fetchBergetModels(
+  signal?: AbortSignal,
+): Promise<Model<'openai-completions'>[]> {
   const apiUrl = getApiUrl();
-  const response = await fetch(`${apiUrl}/v1/models/chat`);
+  const response = await fetch(`${apiUrl}/v1/models/chat`, { signal });
   if (!response.ok) {
     throw new Error(`Failed to fetch models: ${String(response.status)} ${response.statusText}`);
   }
@@ -286,9 +323,11 @@ interface SystemOneCatalogEntry {
  *         `Malformed model catalog response: ...` when the body isn't an
  *         OpenAI-style `{ object: 'list', data: [...] }`.
  */
-export async function fetchBergetClassifiers(): Promise<ClassifierModel<'typesafe-system-one'>[]> {
+export async function fetchBergetClassifiers(
+  signal?: AbortSignal,
+): Promise<ClassifierModel<'typesafe-system-one'>[]> {
   const apiUrl = getApiUrl();
-  const response = await fetch(`${apiUrl}/v1/models`);
+  const response = await fetch(`${apiUrl}/v1/models`, { signal });
   if (!response.ok) {
     throw new Error(
       `Failed to fetch classifiers: ${String(response.status)} ${response.statusText}`,
@@ -1285,19 +1324,23 @@ function getInferenceUrl(): string {
  * the System One classifier transport.
  */
 export default async function (pi: ExtensionAPI): Promise<void> {
+  // One shared deadline bounds both startup catalog requests so a hanging
+  // network call cannot stall Pi startup.
+  const startupSignal = AbortSignal.timeout(STARTUP_FETCH_TIMEOUT_MS);
   // Unconditional startup fetch preserves `pi --list-models` visibility for
-  // unauthenticated users (matches the pre-migration behaviour). A throw here
-  // aborts registration, same as before. `createProvider({ models: [] })` would
-  // leave the catalog empty for logged-out users because `Models.refresh` skips
-  // providers with no resolved credential.
-  const models = await fetchBergetModels();
+  // unauthenticated users. On failure or timeout, fall back to the static
+  // snapshot so a catalog outage never prevents the provider from registering.
+  // `createProvider({ models: [] })` would leave the catalog empty for
+  // logged-out users because `Models.refresh` skips providers with no
+  // resolved credential.
+  const models = await fetchBergetModels(startupSignal).catch(() => fallbackBergetModels());
 
   // Classifiers only come from the live catalog. When pi does not expose the
   // System One transport (loadSystemOneClassify), or the catalog fetch fails,
   // the provider loads without classifiers — chat models are unaffected.
   const classify = await loadSystemOneClassify();
   const classifiers: ClassifierModel<'typesafe-system-one'>[] =
-    classify === undefined ? [] : await fetchBergetClassifiers().catch(() => []);
+    classify === undefined ? [] : await fetchBergetClassifiers(startupSignal).catch(() => []);
 
   pi.registerProvider(
     createProvider({
