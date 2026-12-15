@@ -313,6 +313,25 @@ describe('Classifier model mapping', () => {
       Promise.resolve(Response.json({ models: [] }, { status: 200 }));
     await expect(fetchBergetClassifiers()).rejects.toThrow('Malformed model catalog response');
   });
+
+  test('forwards the abort signal and rejects when aborted', async () => {
+    const controller = new AbortController();
+    let receivedSignal: AbortSignal | null | undefined;
+
+    globalThis.fetch = (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      receivedSignal = init?.signal;
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new Error('The operation was aborted'));
+        });
+      });
+    };
+
+    const pending = fetchBergetClassifiers(controller.signal);
+    expect(receivedSignal).toBe(controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toThrow('aborted');
+  });
 });
 
 describe('Classifier registration', () => {
@@ -483,6 +502,65 @@ describe('Classifier registration', () => {
         .filter((id): id is string => id !== undefined)
         .toSorted((a, b) => a.localeCompare(b)),
     ).toEqual(['Cloudflare/clef-flash', 'convaiinnovations/laya', 'Qwen/Qwen3.5-2B']);
+  });
+
+  test('refreshModels forwards its signal and does not persist a cancelled classifier refresh', async () => {
+    const provider = await registerProvider();
+    const controller = new AbortController();
+
+    let markClassifierStarted!: () => void;
+    const classifierStarted = new Promise<void>((resolve) => {
+      markClassifierStarted = resolve;
+    });
+    let chatSignal: AbortSignal | null | undefined;
+    let classifierSignal: AbortSignal | null | undefined;
+
+    globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = resolveInputUrl(input);
+      if (url.includes('/v1/models/chat')) {
+        chatSignal = init?.signal;
+        return Promise.resolve(
+          Response.json(
+            {
+              models: [
+                {
+                  contextWindow: 128_000,
+                  id: 'openai/gpt-oss-120b',
+                  inputPricePerToken: 0.000_001,
+                  outputPricePerToken: 0.000_002,
+                },
+              ],
+            },
+            { headers: { 'Content-Type': 'application/json' }, status: 200 },
+          ),
+        );
+      }
+      classifierSignal = init?.signal;
+      markClassifierStarted();
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new Error('The operation was aborted'));
+        });
+      });
+    };
+
+    let publishCalled = false;
+    const pending = provider.refreshModels!({
+      allowNetwork: true,
+      publish: () => {
+        publishCalled = true;
+        return Promise.resolve(true);
+      },
+      signal: controller.signal,
+    });
+
+    await classifierStarted;
+    expect(chatSignal).toBe(controller.signal);
+    expect(classifierSignal).toBe(controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toThrow('aborted');
+    expect(publishCalled).toBe(false);
   });
 });
 

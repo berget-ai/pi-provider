@@ -38,3 +38,8 @@ jobs:
 
       - name: Check formatting
         run: pnpm run format:check
+
+      - name: RPC smoke test (offline catalog fallback)
+        env:
+          BERGET_API_URL: http://127.0.0.1:9
+        run: pnpm run smoke:rpc

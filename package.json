@@ -16,7 +16,8 @@
     "index.ts",
     "package.json",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -35,6 +36,7 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "smoke:rpc": "node test/smoke-rpc.mjs ./index.ts",
     "typecheck": "tsc --noEmit",
     "knip": "pnpm dlx knip@6.43.0",
     "prepare": "husky"
@@ -49,6 +51,7 @@
     ]
   },
   "pi": {
+    "changelogPath": "CHANGELOG.md",
     "extensions": [
       "./index.ts"
     ]
@@ -76,8 +79,8 @@
     "vitest": "^3.0.0"
   },
   "peerDependencies": {
-    "@earendil-works/pi-ai": ">=1.0.0",
-    "@earendil-works/pi-coding-agent": ">=1.0.0"
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
   },
   "dependencies": {
     "qrcode": "^1.5.4"

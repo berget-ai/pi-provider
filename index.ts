@@ -40,7 +40,8 @@ const REDIRECT_URI = `http://127.0.0.1:${String(CALLBACK_PORT)}${CALLBACK_PATH}`
 
 // Read fresh at every call so env overrides take effect without a restart.
 function getOAuthTimeoutMs(): number {
-  return Number.parseInt(process.env.BERGET_OAUTH_TIMEOUT_MS || '300000', 10);
+  const configured = Number.parseInt(process.env.BERGET_OAUTH_TIMEOUT_MS ?? '', 10);
+  return Number.isFinite(configured) && configured > 0 ? configured : 5 * 60 * 1000;
 }
 
 // === Model Capability Overrides ===
@@ -196,6 +197,7 @@ function fallbackBergetModels(): Model<'openai-completions'>[] {
  *          coerced to 0 rather than failing — they're informational, and a bad
  *          value must not block model selection. Entries with no valid id are
  *          dropped, since there's no model to select without one.
+ * @param signal - Optional abort signal forwarded to the catalog request.
  * @throws `Failed to fetch models: <status> <statusText>` on non-2xx,
  *         `Malformed model list response: ...` when the body isn't an object
  *         with a `models` array.
@@ -319,6 +321,7 @@ interface SystemOneCatalogEntry {
  *          also per million tokens. Missing numeric fields coerce to 0 rather
  *          than dropping the model — a bad value must not block the user from
  *          having a classifier.
+ * @param signal - Optional abort signal forwarded to the catalog request.
  * @throws `Failed to fetch classifiers: <status> <statusText>` on non-2xx,
  *         `Malformed model catalog response: ...` when the body isn't an
  *         OpenAI-style `{ object: 'list', data: [...] }`.
@@ -451,7 +454,7 @@ export async function loginBerget(interaction: AuthInteraction): Promise<OAuthCr
 
   interaction.notify({ message: 'Exchanging authorization code for tokens...', type: 'progress' });
 
-  return exchangeToken(code, verifier);
+  return exchangeToken(code, verifier, interaction.signal);
 }
 
 // === OAuth 2.0 Device Authorization Grant (RFC 8628) ===
@@ -498,7 +501,9 @@ export async function loginBergetDeviceFlow(
 ): Promise<OAuthCredential> {
   const baseUrl = `${getAuthUrl()}/realms/berget`;
 
-  const deviceInfo = await requestDeviceAuthorization(baseUrl);
+  throwIfLoginAborted(interaction.signal);
+  const deviceInfo = await requestDeviceAuthorization(baseUrl, interaction.signal);
+  throwIfLoginAborted(interaction.signal);
 
   const verificationUri = deviceInfo.verification_uri_complete ?? deviceInfo.verification_uri;
 
@@ -523,7 +528,10 @@ export async function loginBergetDeviceFlow(
   return pollForDeviceTokens(baseUrl, deviceInfo, interaction.signal);
 }
 
-async function requestDeviceAuthorization(baseUrl: string): Promise<DeviceAuthorizationResponse> {
+async function requestDeviceAuthorization(
+  baseUrl: string,
+  signal?: AbortSignal,
+): Promise<DeviceAuthorizationResponse> {
   const response = await fetch(`${baseUrl}${DEVICE_AUTHORIZATION_ENDPOINT_PATH}`, {
     body: new URLSearchParams({
       client_id: KEYCLOAK_CLIENT_ID,
@@ -533,6 +541,7 @@ async function requestDeviceAuthorization(baseUrl: string): Promise<DeviceAuthor
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     method: 'POST',
+    signal,
   });
 
   if (!response.ok) {
@@ -659,6 +668,7 @@ function generateTerminalQrCode(data: string): string {
 async function fetchDeviceTokenPollBody(
   baseUrl: string,
   deviceInfo: DeviceAuthorizationResponse,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown> | undefined> {
   let response: Response;
   try {
@@ -672,8 +682,10 @@ async function fetchDeviceTokenPollBody(
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       method: 'POST',
+      signal,
     });
   } catch {
+    throwIfLoginAborted(signal);
     return undefined;
   }
 
@@ -693,10 +705,11 @@ async function pollForDeviceTokens(
   let intervalSeconds = deviceInfo.interval ?? DEFAULT_POLL_INTERVAL_SECONDS;
 
   while (Date.now() < deadline) {
-    throwIfAborted(signal);
+    throwIfLoginAborted(signal);
     await deviceFlowSleep(intervalSeconds * 1000, signal);
 
-    const data = await fetchDeviceTokenPollBody(baseUrl, deviceInfo);
+    const data = await fetchDeviceTokenPollBody(baseUrl, deviceInfo, signal);
+    throwIfLoginAborted(signal);
     if (!data) {
       continue;
     }
@@ -717,6 +730,10 @@ async function pollForDeviceTokens(
 
 function deviceFlowSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Login cancelled'));
+      return;
+    }
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
       resolve();
@@ -776,7 +793,11 @@ export async function generatePKCE(): Promise<{ challenge: string; verifier: str
  * @throws `Token exchange failed: <status> <body>` on non-2xx.
  * @throws `Invalid token response: ...` when the body isn't a valid Keycloak token response.
  */
-export async function exchangeToken(code: string, verifier: string): Promise<OAuthCredential> {
+export async function exchangeToken(
+  code: string,
+  verifier: string,
+  signal?: AbortSignal,
+): Promise<OAuthCredential> {
   const authBaseUrl = getAuthUrl();
   const tokenResponse = await fetch(`${authBaseUrl}/realms/berget/protocol/openid-connect/token`, {
     body: new URLSearchParams({
@@ -788,6 +809,7 @@ export async function exchangeToken(code: string, verifier: string): Promise<OAu
     }),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     method: 'POST',
+    signal,
   });
 
   if (!tokenResponse.ok) {
@@ -826,10 +848,13 @@ export async function collectAuthCode(
   state: string,
   serverFactory: typeof startCallbackServer = startCallbackServer,
 ): Promise<null | string> {
+  const signal = interaction.signal;
   let callbackServer: Awaited<ReturnType<typeof startCallbackServer>> | null = null;
 
   try {
+    throwIfLoginAborted(signal);
     callbackServer = await serverFactory(state);
+    throwIfLoginAborted(signal);
 
     // Surface the auth URL. `notify` is fire-and-forget for UI events.
     interaction.notify({
@@ -845,8 +870,10 @@ export async function collectAuthCode(
     // `oauth-callback-errors.test.ts` encodes.
     let code: null | string = await resolveManualCode(callbackServer, interaction);
 
+    throwIfLoginAborted(signal);
     if (!code) {
       const result = await callbackServer.waitForCode();
+      throwIfLoginAborted(signal);
       code = result?.code ?? null;
     }
 
@@ -855,11 +882,20 @@ export async function collectAuthCode(
     callbackServer?.close();
   }
 
-  return interaction.prompt({
-    message: 'Enter the authorization code from the callback URL',
-    placeholder: 'Authorization code',
-    type: 'text',
-  });
+  throwIfLoginAborted(signal);
+  const abort = createAbortPromise(signal);
+  try {
+    return await Promise.race([
+      interaction.prompt({
+        message: 'Enter the authorization code from the callback URL',
+        placeholder: 'Authorization code',
+        type: 'text',
+      }),
+      abort.promise,
+    ]);
+  } finally {
+    abort.dispose();
+  }
 }
 
 /**
@@ -879,6 +915,8 @@ export async function resolveManualCode(
   callbackServer: Awaited<ReturnType<typeof startCallbackServer>>,
   interaction: AuthInteraction,
 ): Promise<null | string> {
+  const signal = interaction.signal;
+  throwIfLoginAborted(signal);
   let manualInput: string | undefined;
   let manualError: Error | undefined;
 
@@ -902,28 +940,41 @@ export async function resolveManualCode(
       callbackServer.cancelWait();
     });
 
-  const result = await callbackServer.waitForCode();
+  const abort = createAbortPromise(signal);
+  const cancelOnAbort = (): void => {
+    callbackServer.cancelWait();
+  };
+  signal?.addEventListener('abort', cancelOnAbort, { once: true });
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
 
-  if (result?.code) return result.code;
-  if (manualInput) return parseCodeFromInput(manualInput);
+  try {
+    const result = await Promise.race([callbackServer.waitForCode(), abort.promise]);
 
-  const timeoutPromise = new Promise<null>((resolve) => {
-    setTimeout(() => {
-      callbackServer.cancelWait();
-      resolve(null);
-    }, getOAuthTimeoutMs());
-  });
+    if (result?.code) return result.code;
+    if (manualInput) return parseCodeFromInput(manualInput);
 
-  const winner = await Promise.race([manualPromise, timeoutPromise]);
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timeoutTimer = setTimeout(() => {
+        callbackServer.cancelWait();
+        resolve(null);
+      }, getOAuthTimeoutMs());
+    });
 
-  if (winner === null) {
-    // Timeout — fall through to the text prompt in collectAuthCode.
-    return null;
+    const winner = await Promise.race([manualPromise, timeoutPromise, abort.promise]);
+
+    if (winner === null) {
+      // Timeout — fall through to the text prompt in collectAuthCode.
+      return null;
+    }
+
+    if (manualError) throw manualError;
+
+    return manualInput ? parseCodeFromInput(manualInput) : null;
+  } finally {
+    if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+    signal?.removeEventListener('abort', cancelOnAbort);
+    abort.dispose();
   }
-
-  if (manualError) throw manualError;
-
-  return manualInput ? parseCodeFromInput(manualInput) : null;
 }
 
 /**
@@ -1045,6 +1096,36 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (!signal?.aborted) return;
   const reason: unknown = signal.reason;
   throw reason instanceof Error ? reason : new Error('Token refresh aborted');
+}
+
+function throwIfLoginAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new Error('Login cancelled');
+  }
+}
+
+function createAbortPromise(signal?: AbortSignal): {
+  dispose: () => void;
+  promise: Promise<never>;
+} {
+  let onAbort: (() => void) | undefined;
+  const promise = new Promise<never>((_resolve, reject) => {
+    if (!signal) return;
+    if (signal.aborted) {
+      reject(new Error('Login cancelled'));
+      return;
+    }
+    onAbort = (): void => {
+      reject(new Error('Login cancelled'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  return {
+    dispose: () => {
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
+    },
+    promise,
+  };
 }
 
 /**
@@ -1357,11 +1438,18 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       // merges it over the startup baseline by type + id. Classifiers therefore
       // refresh wherever pi calls `refreshModels` (e.g. the model selector), not
       // only at startup. A failing classifier fetch must not block the chat
-      // refresh, so it degrades to chat-only instead of throwing.
-      fetchModels: async () => {
-        const chat = await fetchBergetModels();
-        const classifiers =
-          classify === undefined ? [] : await fetchBergetClassifiers().catch(() => []);
+      // refresh, so it degrades to chat-only; cancellation is rethrown instead
+      // of being persisted as an empty classifier catalog.
+      fetchModels: async (context) => {
+        const chat = await fetchBergetModels(context.signal);
+        let classifiers: ClassifierModel<'typesafe-system-one'>[] = [];
+        if (classify !== undefined) {
+          try {
+            classifiers = await fetchBergetClassifiers(context.signal);
+          } catch (error) {
+            if (context.signal.aborted) throw error;
+          }
+        }
         return [...chat, ...classifiers];
       },
       id: 'berget',

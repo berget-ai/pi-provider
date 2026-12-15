@@ -29,6 +29,26 @@ describe('Token JSON shape validation', () => {
     );
   });
 
+  test('exchangeToken forwards the abort signal and rejects on cancellation', async () => {
+    process.env.BERGET_AUTH_URL = 'https://test-login.berget.ai';
+    const controller = new AbortController();
+    let receivedSignal: AbortSignal | null | undefined;
+
+    globalThis.fetch = (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      receivedSignal = init?.signal;
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new Error('The operation was aborted'));
+        });
+      });
+    };
+
+    const pending = exchangeToken('code', 'verifier', controller.signal);
+    expect(receivedSignal).toBe(controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toThrow('aborted');
+  });
+
   test('exchangeToken throws when Keycloak response is missing expires_in', async () => {
     process.env.BERGET_AUTH_URL = 'https://test-login.berget.ai';
 
