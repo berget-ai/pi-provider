@@ -6,4 +6,8 @@ if ! gitleaks git --staged --redact --no-banner -v; then
   echo "gitleaks scan failed — see findings above, or upgrade gitleaks to >= 8.19: brew upgrade gitleaks" >&2
   exit 1
 fi
+if ! pnpm run lint:package; then
+  echo "package manifest check failed — fix package.json (see publint output above)" >&2
+  exit 1
+fi
 npx lint-staged
