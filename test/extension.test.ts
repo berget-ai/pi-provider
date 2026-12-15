@@ -1,7 +1,7 @@
 import type { ModelsStoreEntry, Provider } from '@earendil-works/pi-ai';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { resolveInputUrl } from '../index';
 
@@ -167,25 +167,91 @@ describe('Extension Entry Point', () => {
     expect(refreshed.refresh).toBe('new-refresh-token');
   });
 
-  test('extension throws if model fetch fails (does not register)', async () => {
+  test('extension falls back to snapshot models when model fetch returns an error', async () => {
     process.env.BERGET_API_URL = 'https://test-api.berget.ai';
 
     globalThis.fetch = (): Promise<Response> => {
       return Promise.resolve(new Response('Internal Server Error', { status: 500 }));
     };
 
-    let registerCalled = false;
+    let capturedProvider: null | Provider = null;
     const mockPi = {
-      registerProvider: (): void => {
-        registerCalled = true;
+      registerProvider: (provider: Provider): void => {
+        capturedProvider = provider;
       },
     };
 
     const { default: extension } = await import('../index');
-    await expect(extension(mockPi as unknown as ExtensionAPI)).rejects.toThrow(
-      'Failed to fetch models',
-    );
-    expect(registerCalled).toBe(false);
+    await extension(mockPi as ExtensionAPI);
+
+    expect(capturedProvider).not.toBeNull();
+    const ids = capturedProvider!.getModels().map((model) => model.id);
+    expect(ids).toContain('google/gemma-4-31B-it');
+    expect(ids).toContain('moonshotai/Kimi-K3.1-Pro');
+  });
+
+  test('extension falls back to snapshot models when model fetch rejects', async () => {
+    process.env.BERGET_API_URL = 'https://test-api.berget.ai';
+
+    globalThis.fetch = (): Promise<Response> => Promise.reject(new Error('network down'));
+
+    let capturedProvider: null | Provider = null;
+    const mockPi = {
+      registerProvider: (provider: Provider): void => {
+        capturedProvider = provider;
+      },
+    };
+
+    const { default: extension } = await import('../index');
+    await extension(mockPi as ExtensionAPI);
+
+    expect(capturedProvider).not.toBeNull();
+    expect(capturedProvider!.getModels().length).toBeGreaterThan(0);
+  });
+
+  test('extension bounds startup discovery and registers fallback models on timeout', async () => {
+    process.env.BERGET_API_URL = 'https://test-api.berget.ai';
+
+    const timeoutController = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeoutController.signal);
+
+    try {
+      let markFetchCalled!: () => void;
+      const fetchCalled = new Promise<void>((resolve) => {
+        markFetchCalled = resolve;
+      });
+
+      globalThis.fetch = (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const signal = init?.signal;
+        if (signal?.aborted) {
+          return Promise.reject(new Error('The operation was aborted'));
+        }
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            reject(new Error('The operation was aborted'));
+          });
+          markFetchCalled();
+        });
+      };
+
+      let capturedProvider: null | Provider = null;
+      const mockPi = {
+        registerProvider: (provider: Provider): void => {
+          capturedProvider = provider;
+        },
+      };
+
+      const { default: extension } = await import('../index');
+      const pending = extension(mockPi as ExtensionAPI);
+      await fetchCalled;
+      timeoutController.abort();
+      await pending;
+
+      expect(capturedProvider).not.toBeNull();
+      expect(capturedProvider!.getModels().length).toBeGreaterThan(0);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 
   test('all models have compat.supportsDeveloperRole = false', async () => {
@@ -273,10 +339,10 @@ describe('Extension Entry Point', () => {
     await extension(mockPi as ExtensionAPI);
 
     // Startup: one fetch, the baseline list published by createProvider is
-    // gpt-oss-120b.
+    // gpt-oss-120b — the live catalog replaces the fallback snapshot wholesale.
     expect(modelsCallCount).toBe(1);
     expect(typeof capturedProvider!.refreshModels).toBe('function');
-    expect(capturedProvider!.getModels()[0].id).toBe('openai/gpt-oss-120b');
+    expect(capturedProvider!.getModels().map((model) => model.id)).toEqual(['openai/gpt-oss-120b']);
 
     // refreshModels: createProvider's fetchModels-backed refresh re-runs
     // fetchBergetModels (second fetch), then persists the result. The context
