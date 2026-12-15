@@ -1274,10 +1274,9 @@ function getInferenceUrl(): string {
 export default async function (pi: ExtensionAPI): Promise<void> {
   // Unconditional startup fetch preserves `pi --list-models` visibility for
   // unauthenticated users (matches the pre-migration behaviour). A throw here
-  // aborts registration, same as before. See docs/persistence-migration.md
-  // Risks #1 — `createProvider({ models: [] })` would leave the catalog empty
-  // for logged-out users because `Models.refresh` skips providers with no
-  // resolved credential.
+  // aborts registration, same as before. `createProvider({ models: [] })` would
+  // leave the catalog empty for logged-out users because `Models.refresh` skips
+  // providers with no resolved credential.
   const models = await fetchBergetModels();
 
   // Classifiers only come from the live catalog. When pi does not expose the
