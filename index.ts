@@ -1040,11 +1040,7 @@ function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
     // The signal may have fired before this wait started (an already-aborted
     // signal never emits 'abort' again), so check synchronously on entry.
     if (signal?.aborted) {
-      try {
-        throwIfAborted(signal);
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
+      throwIfAborted(signal);
       return;
     }
     const onAbort = (): void => {
