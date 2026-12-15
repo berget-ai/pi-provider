@@ -2,7 +2,7 @@ import type { AuthInteraction, AuthPrompt } from '@earendil-works/pi-ai';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
-import { _collectAuthCode, resolveManualCode } from '../index';
+import { collectAuthCode, resolveManualCode } from '../index';
 
 /**
  * Build an `AuthInteraction` mock. `notify` defaults to a no-op (fire-and-
@@ -42,13 +42,12 @@ describe('OAuth Callback Error Handling', () => {
     vi.restoreAllMocks();
   });
 
-  // --- A throwing notify (sync) propagates out of _collectAuthCode ---
+  // --- A throwing notify (sync) propagates out of collectAuthCode ---
 
-  test('_collectAuthCode propagates sync throw from notify', async () => {
+  test('collectAuthCode propagates sync throw from notify', async () => {
     const mockServer = {
       cancelWait: vi.fn(),
       close: vi.fn(),
-      server: {},
       waitForCode: vi.fn().mockResolvedValue(null),
     };
 
@@ -61,12 +60,12 @@ describe('OAuth Callback Error Handling', () => {
     });
 
     await expect(
-      _collectAuthCode(interaction, 'https://auth.berget.ai', 'test-state', mockServerFactory),
+      collectAuthCode(interaction, 'https://auth.berget.ai', 'test-state', mockServerFactory),
     ).rejects.toThrow('UI framework error displaying URL');
     expect(mockServer.close).toHaveBeenCalled();
   });
 
-  test('_collectAuthCode propagates EADDRINUSE from startCallbackServer', async () => {
+  test('collectAuthCode propagates EADDRINUSE from startCallbackServer', async () => {
     const mockServerFactory = vi
       .fn()
       .mockRejectedValue(
@@ -76,20 +75,19 @@ describe('OAuth Callback Error Handling', () => {
     const interaction = mockInteraction();
 
     await expect(
-      _collectAuthCode(interaction, 'https://auth.berget.ai', 'test-state', mockServerFactory),
+      collectAuthCode(interaction, 'https://auth.berget.ai', 'test-state', mockServerFactory),
     ).rejects.toThrow('Port 8787 is already in use');
   });
 
   // --- `notify` is fire-and-forget per the AuthInteraction contract: an
   // async rejection inside `notify` is the caller's concern, not
-  // _collectAuthCode's. _collectAuthCode must not surface it as its own
+  // collectAuthCode's. collectAuthCode must not surface it as its own
   // rejection (the legacy `onAuth` was awaited; `notify` is not). ---
 
-  test('_collectAuthCode does not surface an async notify rejection as its own (notify is fire-and-forget)', async () => {
+  test('collectAuthCode does not surface an async notify rejection as its own (notify is fire-and-forget)', async () => {
     const mockServer = {
       cancelWait: vi.fn(),
       close: vi.fn(),
-      server: {},
       waitForCode: vi.fn().mockResolvedValue(null),
     };
 
@@ -103,24 +101,24 @@ describe('OAuth Callback Error Handling', () => {
 
     const notify = vi.fn(() => {
       // An async failure in the UI layer — surfaces as an unhandled rejection,
-      // NOT as _collectAuthCode's rejection.
+      // NOT as collectAuthCode's rejection.
       void Promise.reject(new Error('Async auth UI failure'));
     });
 
     const interaction = mockInteraction({
       notify,
-      // The text fallback resolves so _collectAuthCode completes.
+      // The text fallback resolves so collectAuthCode completes.
       text: () => Promise.resolve('fallback-code'),
     });
 
     try {
-      const code = await _collectAuthCode(
+      const code = await collectAuthCode(
         interaction,
         'https://auth.berget.ai',
         'test-state',
         mockServerFactory,
       );
-      // _collectAuthCode resolves via the text fallback, not by surfacing the
+      // collectAuthCode resolves via the text fallback, not by surfacing the
       // notify rejection.
       expect(code).toBe('fallback-code');
       expect(mockServer.close).toHaveBeenCalled();
@@ -148,7 +146,6 @@ describe('OAuth Callback Error Handling', () => {
 
     process.env.BERGET_OAUTH_TIMEOUT_MS = '100';
 
-    // @ts-expect-error — using a plain object as the callback server interface
     const code = await resolveManualCode(mockServer, interaction);
     expect(code).toBeNull();
     expect(mockServer.cancelWait).toHaveBeenCalled();
@@ -167,7 +164,7 @@ describe('OAuth Callback Error Handling', () => {
     const mockServer = {
       cancelWait: vi.fn(),
       close: vi.fn(),
-      waitForCode: vi.fn().mockResolvedValue({ code: 'callback-code', state: 's' }),
+      waitForCode: vi.fn().mockResolvedValue({ code: 'callback-code' }),
     };
 
     const interaction = mockInteraction({
@@ -178,7 +175,6 @@ describe('OAuth Callback Error Handling', () => {
     });
 
     try {
-      // @ts-expect-error — using a plain object as the callback server interface
       const code = await resolveManualCode(mockServer, interaction);
       expect(code).toBe('callback-code');
 
@@ -213,7 +209,6 @@ describe('OAuth Callback Error Handling', () => {
 
     process.env.BERGET_OAUTH_TIMEOUT_MS = '100';
 
-    // @ts-expect-error — using a plain object as the callback server interface
     const code = await resolveManualCode(mockServer, interaction);
     expect(code).toBeNull();
     expect(mockServer.cancelWait).toHaveBeenCalled();
@@ -225,11 +220,10 @@ describe('OAuth Callback Error Handling', () => {
 
   // --- Verify the text fallback prompt still works when everything else fails ---
 
-  test('_collectAuthCode falls back to the text prompt after callback server timeout', async () => {
+  test('collectAuthCode falls back to the text prompt after callback server timeout', async () => {
     const mockServer = {
       cancelWait: vi.fn(),
       close: vi.fn(),
-      server: {},
       waitForCode: vi.fn().mockResolvedValue(null),
     };
 
@@ -239,7 +233,7 @@ describe('OAuth Callback Error Handling', () => {
       text: () => Promise.resolve('prompt-code'),
     });
 
-    const code = await _collectAuthCode(
+    const code = await collectAuthCode(
       interaction,
       'https://auth.berget.ai',
       'test-state',

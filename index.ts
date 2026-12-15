@@ -149,7 +149,6 @@ interface BergetModel {
 
 interface CallbackResult {
   code: string;
-  state: string;
 }
 
 // === Model Fetching & Mapping ===
@@ -181,10 +180,6 @@ export async function fetchBergetModels(): Promise<Model<'openai-completions'>[]
     throw new Error('Malformed model list response: expected { models: [...] }');
   }
   const raw = (data as Record<string, unknown>).models as unknown[];
-  // Numeric fields (contextWindow, pricing) are informational — a bad value must
-  // not block the user from selecting the model, so coerce to 0 (the SDK
-  // treats contextWindow <= 0 as "unknown"). Drop entries with no valid id,
-  // since there is no model to select without one.
   return raw
     .map((entry) => coerceBergetModel(entry))
     .filter((model): model is BergetModel => model !== null)
@@ -226,9 +221,8 @@ export function mapBergetModelToModel(model: BergetModel): Model<'openai-complet
 }
 
 // Returns a usable BergetModel, or null when the entry has no valid id (a model
-// can't be selected without one). Numeric fields are coerced to 0 on bad/missing
-// values rather than dropping the model — they're informational and a bad value
-// must not block the user from using the model.
+// can't be selected without one). Numeric fields coerce to 0 rather than
+// dropping the model: the SDK treats contextWindow <= 0 as "unknown".
 function coerceBergetModel(entry: unknown): BergetModel | null {
   if (typeof entry !== 'object' || entry === null) return null;
   const record = entry as Record<string, unknown>;
@@ -780,31 +774,18 @@ export async function exchangeToken(code: string, verifier: string): Promise<OAu
 /**
  * Collect an authorization code from the loopback callback server.
  *
- * Thin wrapper over {@link _collectAuthCode} using the real
- * {@link startCallbackServer}. Falls back to manual entry via `onPrompt` when
- * no code arrives from the callback (e.g. state mismatch, network error).
+ * Falls back to manual entry via `onPrompt` when no code arrives from the
+ * callback (e.g. state mismatch, network error).
  *
+ * @param serverFactory - Injectable server factory, defaulting to
+ *        {@link startCallbackServer} so tests can pass a mock.
  * @returns The code, or `null` to trigger `onPrompt` fallback.
  */
 export async function collectAuthCode(
   interaction: AuthInteraction,
   authUrl: string,
   state: string,
-): Promise<null | string> {
-  return _collectAuthCode(interaction, authUrl, state, startCallbackServer);
-}
-
-/**
- * Testable core of {@link collectAuthCode} with an injectable server factory.
- *
- * @internal Exported (prefixed `_`) solely so tests can inject a mock
- *           `serverFactory` in place of {@link startCallbackServer}.
- */
-export async function _collectAuthCode(
-  interaction: AuthInteraction,
-  authUrl: string,
-  state: string,
-  serverFactory: typeof startCallbackServer,
+  serverFactory: typeof startCallbackServer = startCallbackServer,
 ): Promise<null | string> {
   let callbackServer: Awaited<ReturnType<typeof startCallbackServer>> | null = null;
 
@@ -864,11 +845,8 @@ export async function resolveManualCode(
 
   // Runs concurrently with waitForCode so a manual code can cancel the server
   // wait. The .catch records the rejection for phase 2 and prevents an
-  // unhandled rejection. NB: if phase 1 returns via the callback, this promise
-  // is intentionally left to settle in the background — it only mutates locals
-  // and calls cancelWait, which are no-ops by then. We cannot await it before
-  // returning because the prompt may resolve/reject only after the caller has
-  // moved on.
+  // unhandled rejection. We cannot await this promise before returning: the
+  // prompt may resolve or reject only after the caller has moved on.
   const manualPromise = interaction
     .prompt({
       message: 'Enter the authorization code from the callback URL',
@@ -900,7 +878,7 @@ export async function resolveManualCode(
   const winner = await Promise.race([manualPromise, timeoutPromise]);
 
   if (winner === null) {
-    // Timeout — fall through to the text prompt in _collectAuthCode.
+    // Timeout — fall through to the text prompt in collectAuthCode.
     return null;
   }
 
@@ -1048,11 +1026,7 @@ function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
     // The signal may have fired before this wait started (an already-aborted
     // signal never emits 'abort' again), so check synchronously on entry.
     if (signal?.aborted) {
-      try {
-        throwIfAborted(signal);
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
+      throwIfAborted(signal);
       return;
     }
     const onAbort = (): void => {
@@ -1082,11 +1056,8 @@ function isKeycloakTokenResponse(
   return (
     typeof data === 'object' &&
     data !== null &&
-    'access_token' in data &&
     typeof (data as Record<string, unknown>).access_token === 'string' &&
-    'expires_in' in data &&
     typeof (data as Record<string, unknown>).expires_in === 'number' &&
-    'refresh_token' in data &&
     typeof (data as Record<string, unknown>).refresh_token === 'string'
   );
 }
@@ -1097,9 +1068,7 @@ function isBergetTokenResponse(
   return (
     typeof data === 'object' &&
     data !== null &&
-    'token' in data &&
     typeof (data as Record<string, unknown>).token === 'string' &&
-    'expires_in' in data &&
     typeof (data as Record<string, unknown>).expires_in === 'number'
   );
 }
@@ -1113,26 +1082,28 @@ function isBergetTokenResponse(
  * @remarks Binds `127.0.0.1` explicitly rather than `localhost` to avoid IPv6
  *          dual-stack mismatch (`localhost` resolving to `::1` while the server
  *          binds `127.0.0.1`). The bind address is not runtime-configurable.
- * @returns An object with `cancelWait`, `close`, `server`, and `waitForCode`.
+ * @returns An object with `cancelWait`, `close`, and `waitForCode`.
  * @throws `Port <CALLBACK_PORT> is already in use` on `EADDRINUSE`.
  */
 export function startCallbackServer(expectedState: string): Promise<{
   cancelWait: () => void;
   close: () => void;
-  server: http.Server;
   waitForCode: () => Promise<CallbackResult | null>;
 }> {
   return new Promise((resolve, reject) => {
-    let settleWait: ((value: CallbackResult | null) => void) | null = null;
+    // Returns whether this call was the one that settled the wait, so the
+    // handler can tell the browser when its code is no longer wanted.
+    let settleWait: ((value: CallbackResult | null) => boolean) | null = null;
     let settled = false;
 
     const activeSockets = new Set<Socket>();
 
     const waitForCodePromise = new Promise<CallbackResult | null>((resolve) => {
-      settleWait = (value: CallbackResult | null): void => {
-        if (settled) return;
+      settleWait = (value: CallbackResult | null): boolean => {
+        if (settled) return false;
         settled = true;
         resolve(value);
+        return true;
       };
     });
 
@@ -1177,7 +1148,6 @@ export function startCallbackServer(expectedState: string): Promise<{
           activeSockets.clear();
           server.close();
         },
-        server,
         waitForCode: () => waitForCodePromise,
       });
     });
@@ -1188,7 +1158,7 @@ function handleOAuthRequest(
   request: http.IncomingMessage,
   res: http.ServerResponse,
   expectedState: string,
-  settleWait: (value: CallbackResult | null) => void,
+  settleWait: (value: CallbackResult | null) => boolean,
 ): void {
   try {
     const parsed = new URL(request.url || '/', 'http://localhost');
@@ -1220,9 +1190,19 @@ function handleOAuthRequest(
       return;
     }
 
+    if (!settleWait({ code })) {
+      res.writeHead(409, { Connection: 'close', 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        oauthResponseHtml(
+          false,
+          'This login attempt has already finished. Return to Pi and paste the code from the address bar, or start again.',
+        ),
+      );
+      return;
+    }
+
     res.writeHead(200, { Connection: 'close', 'Content-Type': 'text/html; charset=utf-8' });
     res.end(oauthResponseHtml(true, 'You can close this window and return to Pi.'));
-    settleWait({ code, state });
   } catch {
     res.writeHead(500, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Internal error');
@@ -1249,7 +1229,7 @@ export function oauthResponseHtml(success: boolean, message: string): string {
  *          context, since single quotes are not escaped and this would introduce
  *          an XSS sink.
  */
-export function escapeHtml(s: string): string {
+function escapeHtml(s: string): string {
   return s
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -1307,24 +1287,17 @@ function getInferenceUrl(): string {
 export default async function (pi: ExtensionAPI): Promise<void> {
   // Unconditional startup fetch preserves `pi --list-models` visibility for
   // unauthenticated users (matches the pre-migration behaviour). A throw here
-  // aborts registration, same as before. See docs/persistence-migration.md
-  // Risks #1 — `createProvider({ models: [] })` would leave the catalog empty
-  // for logged-out users because `Models.refresh` skips providers with no
-  // resolved credential.
+  // aborts registration, same as before. `createProvider({ models: [] })` would
+  // leave the catalog empty for logged-out users because `Models.refresh` skips
+  // providers with no resolved credential.
   const models = await fetchBergetModels();
 
   // Classifiers only come from the live catalog. When pi does not expose the
   // System One transport (loadSystemOneClassify), or the catalog fetch fails,
   // the provider loads without classifiers — chat models are unaffected.
   const classify = await loadSystemOneClassify();
-  let classifiers: ClassifierModel<'typesafe-system-one'>[] = [];
-  if (classify !== undefined) {
-    try {
-      classifiers = await fetchBergetClassifiers();
-    } catch {
-      classifiers = [];
-    }
-  }
+  const classifiers: ClassifierModel<'typesafe-system-one'>[] =
+    classify === undefined ? [] : await fetchBergetClassifiers().catch(() => []);
 
   pi.registerProvider(
     createProvider({

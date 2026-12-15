@@ -15,7 +15,7 @@ pi
 
 ## Prerequisites
 
-- [Pi](https://pi.dev) v0.81.x or later
+- [Pi](https://pi.dev) v1.0.0 or later (tested on 1.5.0)
 - A [Berget AI](https://berget.ai) account
 
 ## Installation

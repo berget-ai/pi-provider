@@ -4,9 +4,39 @@ import type {
   AuthPrompt,
   OAuthCredential,
 } from '@earendil-works/pi-ai';
+import * as http from 'node:http';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { generatePKCE, loginBerget, refreshBergetToken, resolveInputUrl } from '../index';
+import {
+  generatePKCE,
+  loginBerget,
+  refreshBergetToken,
+  resolveInputUrl,
+  startCallbackServer,
+} from '../index';
+
+/** Raw request against the loopback callback server, bypassing fetch mocks. */
+function callbackRequest(path: string): Promise<{ body: string; status: number }> {
+  return new Promise((resolve, reject) => {
+    const request = http.request({ host: '127.0.0.1', path, port: 8787 }, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk: string) => {
+        body += chunk;
+      });
+      response.on('end', () => {
+        resolve({ body, status: response.statusCode ?? 0 });
+      });
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+
+/** The <p> text of the browser-facing response page. */
+function pageMessage(body: string): string {
+  return /<p>([^<]*)<\/p>/.exec(body)?.[1] ?? '';
+}
 
 async function hitCallback(authUrl: string): Promise<void> {
   const urlObject = new URL(authUrl);
@@ -410,5 +440,68 @@ describe('OAuth & Token Refresh', () => {
     };
 
     await expect(refreshBergetToken(inputCreds)).rejects.toThrow();
+  });
+});
+
+describe('OAuth callback server HTTP branches', () => {
+  // Real loopback requests against the callback server: the login-flow tests
+  // above only cover the happy path, so these pin the 404/400 branches.
+  let server: Awaited<ReturnType<typeof startCallbackServer>> | null = null;
+
+  afterEach(() => {
+    server?.close();
+    server = null;
+  });
+
+  test('a non-callback path returns 404 and leaves the wait pending', async () => {
+    server = await startCallbackServer('expected-state');
+
+    const notFound = await callbackRequest('/favicon.ico');
+    expect(notFound.status).toBe(404);
+    expect(pageMessage(notFound.body)).toBe('Not found.');
+
+    const ok = await callbackRequest('/callback?code=the-code&state=expected-state');
+    expect(ok.status).toBe(200);
+    expect(await server.waitForCode()).toEqual({ code: 'the-code' });
+  });
+
+  test('an error param renders an escaped failure page and settles the wait with null', async () => {
+    server = await startCallbackServer('expected-state');
+
+    const response = await callbackRequest('/callback?error=%3Cscript%3Ealert(1)%3C%2Fscript%3E');
+
+    expect(response.status).toBe(400);
+    expect(pageMessage(response.body)).toBe('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(response.body).not.toContain('<script>');
+    expect(await server.waitForCode()).toBeNull();
+  });
+
+  test.each([
+    ['/callback', 'Missing authorization code.'],
+    ['/callback?code=only-code', 'Missing authorization code.'],
+    ['/callback?code=&state=expected-state', 'Missing authorization code.'],
+    ['/callback?code=the-code&state=wrong-state', 'State mismatch. Please try again.'],
+  ])('%s returns 400 with %s', async (path, message) => {
+    server = await startCallbackServer('expected-state');
+
+    const response = await callbackRequest(path);
+
+    expect(response.status).toBe(400);
+    expect(pageMessage(response.body)).toBe(message);
+    expect(await server.waitForCode()).toBeNull();
+  });
+
+  test('a valid callback after the wait settled renders a failure page', async () => {
+    server = await startCallbackServer('expected-state');
+    await callbackRequest('/callback?code=the-code&state=wrong-state');
+    expect(await server.waitForCode()).toBeNull();
+
+    const late = await callbackRequest('/callback?code=late-code&state=expected-state');
+
+    // The browser must not be told it succeeded when nobody will read the code.
+    expect(late.status).toBe(409);
+    expect(pageMessage(late.body)).toBe(
+      'This login attempt has already finished. Return to Pi and paste the code from the address bar, or start again.',
+    );
   });
 });

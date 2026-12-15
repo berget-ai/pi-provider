@@ -68,7 +68,7 @@ Credentials are persisted in `~/.pi/agent/auth.json` and refreshed automatically
 
 ## Implementation history: full-provider form + catalog persistence
 
-The extension uses Pi's v0.81.0 "Full provider extensions" (`createProvider()` + the object-form `registerProvider(provider)`) to register a complete pi-ai `Provider`. This delivers `ModelsStore`-persisted catalog refresh (`fetchModels`), which was previously blocked: the legacy `registerProvider(name, ProviderConfig)` form's `refreshModels` returned `ProviderModelConfig[]` while the store holds pi-ai `Model[]`, and Pi did not export the converter. The migration also moved OAuth from the legacy `OAuthLoginCallbacks` callbacks to `AuthInteraction` (discriminated `prompt`/`notify`). See [`docs/persistence-migration.md`](./docs/persistence-migration.md) for the verified v0.81.x API surface and the design decisions (the `models:[populated]` vs `[]` tradeoff, the `manual_code` race port, the PR #22 test transformation).
+The extension uses Pi's v0.81.0 "Full provider extensions" (`createProvider()` + the object-form `registerProvider(provider)`) to register a complete pi-ai `Provider`. This delivers `ModelsStore`-persisted catalog refresh (`fetchModels`), which was previously blocked: the legacy `registerProvider(name, ProviderConfig)` form's `refreshModels` returned `ProviderModelConfig[]` while the store holds pi-ai `Model[]`, and Pi did not export the converter. The migration also moved OAuth from the legacy `OAuthLoginCallbacks` callbacks to `AuthInteraction` (discriminated `prompt`/`notify`). The `models:[populated]` vs `[]` tradeoff is documented inline in `index.ts`, above the startup fetch in the default export.
 
 ## Resources
 

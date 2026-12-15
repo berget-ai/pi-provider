@@ -427,8 +427,7 @@ describe('Classifier registration', () => {
     } as Parameters<NonNullable<Provider['refreshModels']>>[0]);
 
     // The overlay appended the refreshed chat model (createProvider keeps the
-    // baseline and merges the overlay on top — see Risks #1 in
-    // docs/persistence-migration.md)...
+    // baseline and merges the overlay on top)...
     const chatIds = provider.getModels().map((model) => model.id);
     expect(chatIds).toContain('openai/gpt-oss-120b');
     expect(chatIds).toContain('meta-llama/Llama-3.3-70B-Instruct');
