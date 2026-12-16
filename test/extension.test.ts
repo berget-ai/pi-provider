@@ -188,6 +188,7 @@ describe('Extension Entry Point', () => {
     const ids = capturedProvider!.getModels().map((model) => model.id);
     expect(ids).toContain('google/gemma-4-31B-it');
     expect(ids).toContain('moonshotai/Kimi-K3.1-Pro');
+    expect(ids).toContain('deepseek-ai/DeepSeek-V4.1-Flash-1214');
   });
 
   test('extension falls back to snapshot models when model fetch rejects', async () => {

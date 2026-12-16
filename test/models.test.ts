@@ -207,6 +207,39 @@ describe('Model Fetching & Mapping', () => {
     expect(result.reasoning).toBe(false);
   });
 
+  test('mapBergetModelToModel applies vision and reasoning override for deepseek-ai/DeepSeek-V4.1-Flash-1214', () => {
+    const apiModel = {
+      contextWindow: 1_048_576,
+      id: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+      inputPricePerToken: 0.000_000_5,
+      outputPricePerToken: 0.000_001_5,
+    };
+
+    const result = mapBergetModelToModel(apiModel);
+
+    expect(result.input).toEqual(['text', 'image']);
+    expect(result.reasoning).toBe(true);
+    // The model card documents low/high/max only, and "none" is the documented
+    // way to turn thinking off — which it must, since thinking defaults to on.
+    expect(result.thinkingLevelMap).toEqual({
+      high: 'high',
+      low: 'low',
+      max: 'max',
+      medium: null,
+      minimal: null,
+      off: 'none',
+      xhigh: null,
+    });
+    expect(result.contextWindow).toBe(1_048_576);
+    expect(result.maxTokens).toBe(262_144);
+    expect(result.cost).toEqual({
+      cacheRead: 0,
+      cacheWrite: 0,
+      input: 0.5,
+      output: 1.5,
+    });
+  });
+
   test('mapBergetModelToModel applies vision and reasoning override for moonshotai/Kimi-K3.1-Pro', () => {
     const apiModel = {
       contextWindow: 327_680,
