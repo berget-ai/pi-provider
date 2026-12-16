@@ -5,6 +5,13 @@ headings against the package version to show extension update notices.
 
 ## [Unreleased]
 
+### Added
+
+- DeepSeek V4.1 Flash 1214 (`deepseek-ai/DeepSeek-V4.1-Flash-1214`) is now
+  described as a vision, reasoning-capable model with a 256K response limit
+  and `off`/`low`/`high`/`max` thinking levels, and is part of the offline
+  model snapshot.
+
 ### Fixed
 
 - Provider registration now falls back to a static chat-model snapshot when

@@ -42,6 +42,24 @@ function getOAuthTimeoutMs(): number {
  * reasoning, input modalities, and `maxTokens`.
  */
 export const MODEL_OVERRIDES: Record<string, Partial<Model<'openai-completions'>>> = {
+  'deepseek-ai/DeepSeek-V4.1-Flash-1214': {
+    input: ['text', 'image'],
+    maxTokens: 262_144,
+    reasoning: true,
+    // The model card documents reasoning_effort low/high/max (default high)
+    // and "none" to turn thinking off. Thinking is on by default, so off
+    // must send "none" — an omitted effort leaves thinking enabled. Holes
+    // collapse to the nearest supported level.
+    thinkingLevelMap: {
+      high: 'high',
+      low: 'low',
+      max: 'max',
+      medium: null,
+      minimal: null,
+      off: 'none',
+      xhigh: null,
+    },
+  },
   'google/gemma-4-31B-it': {
     input: ['text', 'image'],
     reasoning: true,
@@ -137,6 +155,12 @@ interface BergetModel {
 // times out, so an offline machine or API outage does not prevent the provider
 // from registering. Successful discovery replaces this list wholesale.
 const FALLBACK_CHAT_MODELS: BergetModel[] = [
+  {
+    contextWindow: 1_048_576,
+    id: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+    inputPricePerToken: 0.000_000_5,
+    outputPricePerToken: 0.000_001_5,
+  },
   {
     contextWindow: 32_768,
     id: 'mistralai/Mistral-Small-3.2-24B-Instruct-2506',
